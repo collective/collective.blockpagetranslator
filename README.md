@@ -47,4 +47,6 @@ this translates whole pages, and keeps them translated.
 
 ## Status
 
-Under development: nothing here is released yet.
+Under development: nothing here is released yet. Done so far: search reads a
+block's HTML `searchableText` as text (an override of plone.restapi's blocks
+text extender, in `overrides.zcml`).

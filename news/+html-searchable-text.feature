@@ -1,0 +1,1 @@
+Search reads a block's `searchableText` as text when it holds HTML: its words are indexed, not its tags or attribute names. An override of plone.restapi's blocks text extender, until plone.restapi does this itself. @djay
