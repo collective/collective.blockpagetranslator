@@ -30,6 +30,9 @@ dependencies = [
     "Products.CMFPlone",
     "plone.api",
     "plone.app.multilingual",
+    # Its consumer dies at start with Huey 3 (SPIKE.md, 1).
+    "collective.taskqueue2 @ git+https://github.com/collective/collective.taskqueue2.git@master",
+    "huey<3",
     "plone.restapi",
 ]
 
@@ -62,6 +65,9 @@ path = "src/collective/blockpagetranslator/__init__.py"
 [build-system]
 requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build]
 strict-naming = true

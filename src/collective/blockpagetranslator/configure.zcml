@@ -1,3 +1,15 @@
 <configure xmlns="http://namespaces.zope.org/zope">
 
+  <!-- collective.taskqueue2's browser views use cmf.ManagePortal without
+       including where it is defined. -->
+  <include package="Products.CMFCore" file="permissions.zcml" />
+  <include package="collective.taskqueue2" />
+
+  <!-- SPIKE: queue an item for translation once its save commits. -->
+  <subscriber
+      for="plone.dexterity.interfaces.IDexterityContent
+           zope.lifecycleevent.interfaces.IObjectModifiedEvent"
+      handler=".queue.queue_translation"
+      />
+
 </configure>
