@@ -1,0 +1,1 @@
+A block whose `searchableText` is plain words, marking no field, is copied into its translations as it is, not sent to the translator: nothing in it says where a translation would go. @djay

@@ -84,6 +84,13 @@ def needs_review(translation) -> list[str]:
     return sorted(_state(translation)["review"])
 
 
+def _source_html(block: dict) -> str:
+    """A block's search text, if it marks its fields; otherwise none, and the
+    block is copied as it is."""
+    html = block.get("searchableText") or ""
+    return html if block_html.marked(html) else ""
+
+
 def _page_html(obj) -> str:
     return "".join(
         f'<div data-field="{name}">{escape(value, quote=False)}</div>'
@@ -174,7 +181,7 @@ def plan(source, language: str) -> Plan:
         current = _find(target_blocks, key)
         candidates.append((
             key,
-            block.get("searchableText") or "",
+            _source_html(block),
             (current or {}).get("searchableText") or "",
         ))
     for key, html, current in candidates:
@@ -212,7 +219,7 @@ class _Builder:
         }
 
     def block(self, source: dict, target: dict | None, key: str) -> dict:
-        html = source.get("searchableText") or ""
+        html = _source_html(source)
         record = self.records.get(key)
         if (
             html
@@ -269,8 +276,7 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
         raise ValueError(f"{len(results)} results for {len(planned.texts)} texts")
     current = {PAGE: _page_html(source)}
     current.update({
-        key: block.get("searchableText") or ""
-        for key, block in _texts(source.blocks or {})
+        key: _source_html(block) for key, block in _texts(source.blocks or {})
     })
     accepted, refused = {}, []
     for (key, _), translated in zip(planned.texts, results, strict=True):

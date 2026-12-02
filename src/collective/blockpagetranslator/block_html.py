@@ -27,6 +27,16 @@ from lxml import html as lxml_html
 from typing import Any
 
 import hashlib
+import re
+
+
+_FIELD = re.compile(r"<[a-zA-Z][^>]*\sdata-field=")
+
+
+def marked(html: str) -> bool:
+    """Does `html` mark its fields? Search text written as plain words
+    doesn't, and nothing in it says where a translation would go."""
+    return bool(_FIELD.search(html))
 
 
 @dataclass
