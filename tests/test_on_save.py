@@ -176,7 +176,9 @@ def test_with_no_site_registry_translation_is_off(site):
         setSite(current)
 
 
-def test_a_write_that_keeps_conflicting_is_left_for_the_sweep(site, monkeypatch, caplog):
+def test_a_write_that_keeps_conflicting_is_left_for_the_sweep(
+    site, monkeypatch, caplog
+):
     # Other writers busy with every attempt: a warning, not an error in the
     # thread; the page stays stale.
     from collective.blockpagetranslator import page_translation
@@ -192,7 +194,9 @@ def test_a_write_that_keeps_conflicting_is_left_for_the_sweep(site, monkeypatch,
 
     monkeypatch.setattr(page_translation, "in_site", conflicting)
     errors = []
-    monkeypatch.setattr(threading, "excepthook", lambda args: errors.append(args.exc_type))
+    monkeypatch.setattr(
+        threading, "excepthook", lambda args: errors.append(args.exc_type)
+    )
     save_english(site)
     assert errors == []
     assert "left for the sweep" in caplog.text

@@ -1,6 +1,5 @@
 <configure
     xmlns="http://namespaces.zope.org/zope"
-    xmlns:browser="http://namespaces.zope.org/browser"
     xmlns:genericsetup="http://namespaces.zope.org/genericsetup"
     xmlns:plone="http://namespaces.plone.org/plone"
     >
@@ -22,13 +21,10 @@
       handler=".on_save.translate_on_save"
       />
 
-  <!-- The sweep: what a save didn't translate in time (sweep.py). It takes
-       the process's token, not a person's permission. -->
-  <browser:page
-      name="translate-stale"
-      for="plone.base.interfaces.siteroot.IPloneSiteRoot"
-      class=".sweep.TranslateStale"
-      permission="zope2.Public"
+  <!-- The sweep's timer, in the web server only (timer.py). -->
+  <subscriber
+      for="zope.processlifetime.IProcessStarting"
+      handler=".timer.start"
       />
 
   <genericsetup:registerProfile

@@ -44,10 +44,17 @@ test = [
     "pytest-cov",
     "pytest-plone>=1.0.0a2",
 ]
+# The local harness (Makefile, dev/): two web servers on one database.
+dev = [
+    "ZEO",
+]
 release = [
     "zest.releaser[recommended]",
     "zestreleaser.towncrier",
 ]
+
+[project.scripts]
+translate-all = "collective.blockpagetranslator.sweep:main"
 
 [project.entry-points."plone.autoinclude.plugin"]
 target = "plone"
