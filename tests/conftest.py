@@ -7,15 +7,9 @@ from plone.app.testing import applyProfile
 from plone.app.testing import IntegrationTesting
 from plone.app.testing import PloneSandboxLayer
 from plone.app.testing import FunctionalTesting
+from plone.testing.zope import WSGI_SERVER_FIXTURE
 from pytest_plone import fixtures_factory
 from zope.configuration import xmlconfig
-
-import os
-
-
-# collective.taskqueue2 opens its queue on import, from HUEY_TASKQUEUE_URL: in
-# memory for the tests, as on a site that hasn't chosen another.
-os.environ.setdefault("HUEY_TASKQUEUE_URL", "memory://")
 
 
 class Layer(PloneSandboxLayer):
@@ -83,6 +77,11 @@ MULTILINGUAL_TESTING = IntegrationTesting(
     bases=(MULTILINGUAL,), name="BlockPageTranslator:MultilingualTesting"
 )
 
+MULTILINGUAL_SERVER = FunctionalTesting(
+    bases=(MULTILINGUAL, WSGI_SERVER_FIXTURE),
+    name="BlockPageTranslator:MultilingualServer",
+)
+
 MULTILINGUAL_FUNCTIONAL = FunctionalTesting(
     bases=(MULTILINGUAL,), name="BlockPageTranslator:MultilingualFunctional"
 )
@@ -92,5 +91,6 @@ globals().update(
         (INTEGRATION_TESTING, "integration"),
         (MULTILINGUAL_TESTING, "multilingual"),
         (MULTILINGUAL_FUNCTIONAL, "multilingual_functional"),
+        (MULTILINGUAL_SERVER, "multilingual_server"),
     ))
 )

@@ -28,10 +28,6 @@ classifiers = [
 ]
 dependencies = [
     "Products.CMFPlone",
-    # Not on PyPI. Huey 3 renamed the signal handler taskqueue2 replaces, and
-    # its consumer then stops at start.
-    "collective.taskqueue2 @ git+https://github.com/collective/collective.taskqueue2.git@master",
-    "huey<3",
     "lxml",
     "plone.api",
     "plone.app.multilingual",
@@ -67,11 +63,6 @@ path = "src/collective/blockpagetranslator/__init__.py"
 [build-system]
 requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
-
-[tool.hatch.metadata]
-# collective.taskqueue2 isn't on PyPI, so it's a git dependency. This package
-# can't go to PyPI either until it is.
-allow-direct-references = true
 
 [tool.hatch.build]
 strict-naming = true
