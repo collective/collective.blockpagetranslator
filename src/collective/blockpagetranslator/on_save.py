@@ -1,12 +1,15 @@
-"""Translation on save: once a save of a page in the site's default language
-commits, the page is translated in the same request (page_translation), in a
-thread of its own that the request waits for, up to TIME_LIMIT seconds.
+"""Translation on save, in a web server (where the sweep's timer is set, see
+timer.py; a script's saves are left to the timers): once a save of a page in
+the site's default language commits, the page is translated in the same
+request (page_translation), in a thread of its own that the request waits
+for, up to TIME_LIMIT seconds.
 
 The save has committed before anything is translated, so a translator that
 fails or is slow never fails it: what isn't done in time is left stale, and
 the sweep (sweep.py) does it.
 """
 
+from collective.blockpagetranslator import timer
 from collective.blockpagetranslator.page_translation import is_source
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import translator
@@ -17,6 +20,7 @@ from ZODB.POSException import ConflictError
 from zope.component.hooks import getSite
 
 import logging
+import os
 import threading
 import time
 import transaction
@@ -31,6 +35,11 @@ def translate_on_save(obj, event) -> None:
     # What the object is first: a Plone site being created is Dexterity too,
     # and has no settings yet.
     if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
+        return
+    # Only in a web server, where the sweep's timer is set: a script (the
+    # release, an import) saves many pages in one go, and the timers
+    # translate them.
+    if not os.environ.get(timer.SETTING):
         return
     if translator() is None or not is_source(obj):
         return

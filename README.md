@@ -55,7 +55,7 @@ Its settings are in the site's registry:
   machine-translated into, from the site's default language. A language not
   listed is translated by people, or not at all.
 
-Translation happens in two ways, with no background queue:
+Translation happens in the web servers, with no background queue:
 
 - **On save.** Once a save of a page in the site's default language commits,
   the page is translated in the same request: every machine language at once,
@@ -63,12 +63,17 @@ Translation happens in two ways, with no background queue:
   transaction of their own. The request waits at most a few seconds; a
   translator that fails or is slow never fails the save, and what isn't done
   is left stale for the sweep.
-- **The sweep:** `POST @@translate-stale` on the site translates stale pages,
-  one at a time, for about ten seconds per call, and answers how many are
-  left. One call at a time per site; a second answers `{"busy": true}`. Call
-  it on a schedule, and in a loop to fill a new language. It takes the token
-  in the environment's `BLOCKPAGETRANSLATOR_SWEEP_TOKEN`, sent as the
-  `X-Translate-Stale-Token` header; with none set, it refuses every call.
+- **The sweep.** A timer in each web server translates stale pages, one at a
+  time, every `BLOCKPAGETRANSLATOR_SWEEP_SECONDS`. A claim on the site keeps
+  it to one web server at a time; a page changed in the last 30 seconds is
+  left to its save. `translate-all <zope.conf> <site path>` runs the same
+  sweep from a shell, to fill a new language.
+
+Set `BLOCKPAGETRANSLATOR_SWEEP_SECONDS` on the web server's start command
+only, never in the app's environment: the release, an import and every
+zconsole script start Zope too. In a process without it, nothing is
+translated on save either: a script's saves are left to the web servers'
+timers.
 
 Writes happen one at a time on purpose: every page's write touches the
 catalog's shared indexes, so writers side by side conflict. A write that meets
@@ -76,10 +81,10 @@ a conflict runs again after a short random wait.
 
 ## Trying it locally
 
-`make dev-instance`, `make dev-seed`, `make dev-start`, then `make dev-check`
-in another terminal: a local Zope instance with an English and French site,
-checked end to end over HTTP (the sweep, 20 saves at once, two sweeps at
-once). See `dev/check.py`.
+`make dev-instance`, `make dev-run`, `make dev-check`, `make dev-stop`: two
+web servers on one database (ZEO) with an English and French site, checked
+end to end (the timers, saves on both servers at once, sweeps never side by
+side). See `dev/check.py`.
 
 ## Machine and manual translations
 

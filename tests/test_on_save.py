@@ -50,6 +50,10 @@ class Recorder:
 
 @pytest.fixture
 def site(multilingual_functional, monkeypatch):
+    from collective.blockpagetranslator import timer
+
+    # A web server: where the sweep's timer is set, saves are translated.
+    monkeypatch.setenv(timer.SETTING, "60")
     portal = multilingual_functional["portal"]
     setRoles(portal, TEST_USER_ID, ["Manager"])
     alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
@@ -200,4 +204,16 @@ def test_a_write_that_keeps_conflicting_is_left_for_the_sweep(
     save_english(site)
     assert errors == []
     assert "left for the sweep" in caplog.text
+    assert translation(site, "fr") is None
+
+
+def test_a_process_without_the_timer_does_not_translate_on_save(site, monkeypatch):
+    # A script (the release, an import, a site's content apply) saves many
+    # pages in one go: the web servers' timers translate them, not the script.
+    from collective.blockpagetranslator import timer
+
+    recorder = use(monkeypatch, Recorder())
+    monkeypatch.delenv(timer.SETTING, raising=False)
+    save_english(site)
+    assert recorder.calls == []
     assert translation(site, "fr") is None
