@@ -158,3 +158,17 @@ def test_a_block_with_no_text_is_copied(page):
     page.blocks_layout = {"items": ["a", "b", "img"]}
     translate.translate_item(page, Fake())
     assert fr(page).blocks["img"] == {"@type": "image", "url": "/pic"}
+
+
+def test_a_block_whose_search_text_is_plain_is_copied_not_sent(page):
+    # Search text written as plain words marks no field: nothing says where a
+    # translation would go. The frontend writes HTML when it asks to.
+    page.blocks = {
+        **page.blocks,
+        "p": {"@type": "card", "title": "Plain", "searchableText": "Plain"},
+    }
+    page.blocks_layout = {"items": ["a", "b", "p"]}
+    fake = Fake()
+    translate.translate_item(page, fake)
+    assert "Plain" not in fake.sent[0]
+    assert fr(page).blocks["p"] == page.blocks["p"]
