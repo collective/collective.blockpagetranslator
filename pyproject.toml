@@ -28,6 +28,10 @@ classifiers = [
 ]
 dependencies = [
     "Products.CMFPlone",
+    # Not on PyPI. Huey 3 renamed the signal handler taskqueue2 replaces, and
+    # its consumer then stops at start.
+    "collective.taskqueue2 @ git+https://github.com/collective/collective.taskqueue2.git@master",
+    "huey<3",
     "lxml",
     "plone.api",
     "plone.app.multilingual",

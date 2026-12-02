@@ -45,6 +45,24 @@ this translates whole pages, and keeps them translated.
   language's folder and pages already in another language into theirs, and
   every item's language kept.
 
+## Setup
+
+Settings are environment variables:
+
+- `BLOCKPAGETRANSLATOR_TRANSLATOR`: the translator, which turns translation
+  on. `stub` marks each field `[<language>] `, to try a site in a language
+  before paying for one. With none set, nothing is translated.
+- `HUEY_TASKQUEUE_URL`: collective.taskqueue2's queue. `memory://` to begin
+  with (a restart loses what was queued, and the sweep finds it again), or a
+  Redis or SQLite URL. Always set it: without it, taskqueue2 opens a SQLite
+  file in `/tmp` in every process.
+- `HUEY_CONSUMER=1`, `HUEY_WORKERS`: the worker threads. Set them on the web
+  instances' start command only, never in the app's environment: a script
+  started with them never exits.
+
+Translation starts from a page in the site's default language, never from a
+translation or a language folder.
+
 ## Status
 
 Under development: nothing here is released yet. Done so far: search reads a

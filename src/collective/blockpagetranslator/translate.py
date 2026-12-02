@@ -114,11 +114,23 @@ def _corrected(record, current_html: str) -> bool:
     )
 
 
+def has_translation(source, language: str) -> bool:
+    return ITranslationManager(source).has_translation(language)
+
+
 def _translation(source, language: str, create: bool):
+    """`source`'s translation into `language`. One made here takes the
+    source's workflow state."""
     manager = ITranslationManager(source)
     if manager.has_translation(language):
         return manager.get_translation(language)
-    return manager.add_translation(language) if create else None
+    if not create:
+        return None
+    translation = manager.add_translation(language)
+    state = api.content.get_state(source, default=None)
+    if state is not None and api.content.get_state(translation, default=None) != state:
+        api.content.transition(translation, to_state=state)
+    return translation
 
 
 def plan(source, language: str) -> Plan:
@@ -126,7 +138,10 @@ def plan(source, language: str) -> Plan:
     source changed since its translation was made, unless an editor corrected
     its translation."""
     translation = _translation(source, language, create=False)
-    records = _state(translation)["records"] if translation is not None else {}
+    stored = (
+        IAnnotations(translation).get(ANNOTATION) if translation is not None else None
+    )
+    records = stored["records"] if stored is not None else {}
     target_blocks = getattr(translation, "blocks", None) or {}
     planned = Plan()
     candidates = [
