@@ -1,0 +1,141 @@
+"""A block's searchableText HTML: read into pieces, and a translation of it
+written back into a block.
+
+The HTML is the format Inka writes when a frontend asks for it (Inka's
+frontend guide, "Search text as HTML, for translation"):
+
+- each field is a top-level element whose `data-field` is the field's path in
+  the block, as a JSON Pointer writes it without its leading slash: object
+  keys and list positions, `~1` for `/` and `~0` for `~` in a key;
+- plain text is the element's text;
+- `data-format="slate"` is rich text: each slate element is marked with its
+  position in the value in document order (`data-slate`), a text leaf with
+  marks of its own with its position among the leaves (`data-slate-leaf`).
+  What an element holds besides its words (a link's address) is not in the
+  HTML: it is taken from the slate being written into;
+- `data-format="reference"` is a picked item's title, the item's own: it is
+  never written back.
+
+So writing back needs no block schema: the paths and positions say where each
+piece goes.
+"""
+
+from collections.abc import Iterator
+from copy import deepcopy
+from dataclasses import dataclass
+from lxml import html as lxml_html
+from typing import Any
+
+import hashlib
+
+
+@dataclass
+class Piece:
+    path: list[str]
+    format: str  # "text", "slate" or "reference"
+    element: Any  # the lxml element holding it
+
+
+def fingerprint(html: str) -> str:
+    """What a translation was made from: a hash of the source's HTML."""
+    return hashlib.sha256(html.encode("utf-8")).hexdigest()
+
+
+def _path(pointer: str) -> list[str]:
+    return [part.replace("~1", "/").replace("~0", "~") for part in pointer.split("/")]
+
+
+def pieces(html: str) -> list[Piece]:
+    """Each field in `html`, with its path and format."""
+    found = []
+    for element in lxml_html.fragments_fromstring(html):
+        if isinstance(element, str):
+            if element.strip():
+                raise ValueError(f"text outside any field: {element!r}")
+            continue
+        pointer = element.get("data-field")
+        if pointer is None:
+            raise ValueError(
+                f"an element with no data-field: {lxml_html.tostring(element)!r}"
+            )
+        found.append(Piece(_path(pointer), element.get("data-format", "text"), element))
+    return found
+
+
+def _parent_and_key(block: dict, path: list[str]) -> tuple[Any, Any]:
+    node: Any = block
+    for part in path[:-1]:
+        node = node[int(part)] if isinstance(node, list) else node[part]
+    last = path[-1]
+    if isinstance(node, list):
+        return node, int(last)
+    if last not in node:
+        raise KeyError(f"{'/'.join(path)}: the block has no {last!r}")
+    return node, last
+
+
+def _walk(nodes: list) -> Iterator[dict]:
+    """Slate's nodes in document order."""
+    for node in nodes:
+        yield node
+        if "children" in node:
+            yield from _walk(node["children"])
+
+
+def _at(items: list, position: str, what: str) -> dict:
+    index = int(position)
+    if index >= len(items):
+        raise ValueError(f"{what} {index}: the source has {len(items)}")
+    return items[index]
+
+
+def _slate(element, source: list) -> list:
+    """Slate rebuilt from a translated slate element: each element and marked
+    leaf takes what it holds besides its words from `source` by position."""
+    elements = [n for n in _walk(source) if "children" in n]
+    leaves = [n for n in _walk(source) if "children" not in n]
+
+    def node(child) -> dict:
+        if child.get("data-slate-leaf") is not None:
+            leaf = _at(leaves, child.get("data-slate-leaf"), "leaf")
+            return {**deepcopy(leaf), "text": child.text_content()}
+        if child.get("data-slate") is None:
+            raise ValueError(f"an element the source does not have: <{child.tag}>")
+        source_element = _at(elements, child.get("data-slate"), "element")
+        kept = {k: deepcopy(v) for k, v in source_element.items() if k != "children"}
+        return {**kept, "children": children(child) or [{"text": ""}]}
+
+    def children(parent) -> list:
+        out = []
+        if parent.text:
+            out.append({"text": parent.text})
+        for child in parent:
+            out.append(node(child))
+            if child.tail:
+                out.append({"text": child.tail})
+        return out
+
+    value = children(element)
+    stray = [n["text"] for n in value if "children" not in n and n["text"].strip()]
+    if stray:
+        raise ValueError(f"text outside any slate element: {stray!r}")
+    return [n for n in value if "children" in n]
+
+
+def write_back(block: dict, html: str) -> dict:
+    """A copy of `block` with each field in `html` written where its path
+    says. `block` is the one being translated into: its slate gives each
+    element what it holds besides its words. A path it lacks, or a slate
+    element it doesn't have, raises."""
+    out = deepcopy(block)
+    for piece in pieces(html):
+        if piece.format == "reference":
+            continue
+        parent, key = _parent_and_key(out, piece.path)
+        if piece.format == "slate":
+            parent[key] = _slate(piece.element, parent[key])
+        elif piece.format == "text":
+            parent[key] = piece.element.text_content()
+        else:
+            raise ValueError(f"{'/'.join(piece.path)}: format {piece.format!r}")
+    return out
