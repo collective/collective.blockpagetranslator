@@ -68,6 +68,11 @@ path = "src/collective/blockpagetranslator/__init__.py"
 requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
+[tool.hatch.metadata]
+# collective.taskqueue2 isn't on PyPI, so it's a git dependency. This package
+# can't go to PyPI either until it is.
+allow-direct-references = true
+
 [tool.hatch.build]
 strict-naming = true
 
