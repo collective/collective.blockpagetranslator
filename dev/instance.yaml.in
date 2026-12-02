@@ -1,0 +1,11 @@
+default_context:
+    initial_user_name: admin
+    initial_user_password: admin
+    zcml_package_includes: 'collective.blockpagetranslator,plone.volto,plone.app.multilingual'
+    db_storage: zeo
+    db_zeo_server: localhost:@ZEOPORT@
+    db_blob_mode: shared
+    db_blob_location: @DEV@/blobs
+    environment:
+        CHAMELEON_CACHE: @DEV@/cache
+    wsgi_listen: localhost:@PORT@

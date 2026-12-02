@@ -1,0 +1,130 @@
+"""The sweep: what a save didn't translate in time, what was imported without
+a save, a new language. A batch translates stale pages one at a time for
+about BATCH_SECONDS; `sweep` runs batches until none are left, another
+process holds the site's claim, or a batch makes no progress (pages that
+can't be translated: logged, not retried forever).
+"""
+
+from collective.blockpagetranslator import sweep
+from collective.blockpagetranslator import translators
+from plone import api
+from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
+from plone.app.multilingual.interfaces import ITranslationManager
+from plone.app.testing import setRoles
+from plone.app.testing import TEST_USER_ID
+from zope.interface import alsoProvides
+
+import pytest
+import time
+import transaction
+
+
+def card(title):
+    return {
+        "@type": "card",
+        "title": title,
+        "searchableText": f'<div data-field="title">{title}</div>',
+    }
+
+
+@pytest.fixture
+def site(multilingual_functional, monkeypatch):
+    # The pages are made just before each test sweeps them.
+    monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
+    portal = multilingual_functional["portal"]
+    setRoles(portal, TEST_USER_ID, ["Manager"])
+    alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
+    # Made as an import makes them: with machine translation off, so no save
+    # translates them; the sweep is what finds them.
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "")
+    for n in range(5):
+        page = api.content.create(
+            portal["en"], "Document", id=f"page-{n}", title=f"Page {n}"
+        )
+        page.blocks = {"a": card(f"Card {n}")}
+        page.blocks_layout = {"items": ["a"]}
+        page.reindexObject()
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "stub")
+    transaction.commit()
+    return portal
+
+
+def path(portal):
+    return "/".join(portal.getPhysicalPath())
+
+
+def translated(portal):
+    transaction.begin()  # see what the sweep committed
+    return sum(
+        1
+        for n in range(5)
+        if ITranslationManager(portal["en"][f"page-{n}"]).has_translation("fr")
+    )
+
+
+def test_a_batch_translates_what_is_stale_and_says_what_is_left(site):
+    outcome = sweep.batch(path(site), seconds=10)
+    assert len(outcome["translated"]) == 5
+    assert outcome["remaining"] == []
+    assert translated(site) == 5
+    transaction.begin()
+    fr = ITranslationManager(site["en"]["page-0"]).get_translation("fr")
+    assert fr.blocks["a"]["title"] == "[fr] Card 0"
+
+
+def test_a_second_batch_has_nothing_to_do(site):
+    sweep.batch(path(site), seconds=10)
+    assert sweep.batch(path(site), seconds=10) == {"translated": [], "remaining": []}
+
+
+def test_a_batch_stops_at_its_time_and_the_sweep_goes_on(site, monkeypatch):
+    def slow(htmls, source, target):
+        time.sleep(0.4)
+        return translators.stub(htmls, source, target)
+
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", slow)
+    first = sweep.batch(path(site), seconds=0.5)
+    assert 0 < len(first["translated"]) < 5
+    assert len(first["remaining"]) == 5 - len(first["translated"])
+    outcome = sweep.sweep(path(site), batch_seconds=0.5)
+    assert outcome["remaining"] == []
+    assert translated(site) == 5
+
+
+def test_one_sweep_at_a_time(site):
+    sweep.claim(site, now=time.time())
+    transaction.commit()
+    assert sweep.batch(path(site), seconds=10) == {"busy": True}
+    assert sweep.sweep(path(site)) == {"busy": True, "translated": []}
+    assert translated(site) == 0
+
+
+def test_an_abandoned_claim_is_taken_over(site):
+    sweep.claim(site, now=time.time() - sweep.CLAIM_SECONDS - 1)
+    transaction.commit()
+    assert sweep.batch(path(site), seconds=10)["remaining"] == []
+    assert translated(site) == 5
+
+
+def test_pages_that_cannot_be_translated_stop_the_sweep_and_are_logged(
+    site, monkeypatch, caplog
+):
+    def refusing(htmls, source, target):
+        raise ValueError("the service refuses this text")
+
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", refusing)
+    outcome = sweep.sweep(path(site), batch_seconds=10)
+    assert outcome["translated"] == []
+    assert len(outcome["remaining"]) == 5
+    assert "could not be translated" in caplog.text
+    assert translated(site) == 0
+
+
+def test_a_page_just_saved_is_left_to_its_save(site, monkeypatch):
+    # Its save is translating it: a sweep beside it would write the same page.
+    monkeypatch.setattr(sweep, "GRACE_SECONDS", 60)
+    # Not translated, and not counted as left: the sweep ends, and a later
+    # round takes them if their save didn't.
+    assert sweep.batch(path(site), seconds=10) == {"translated": [], "remaining": []}
+    monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
+    assert sweep.batch(path(site), seconds=10)["remaining"] == []

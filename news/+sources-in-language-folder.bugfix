@@ -1,0 +1,1 @@
+A page outside its language's folder is never a translation source: plone.app.multilingual would make its translation beside it, outside every language folder. @djay

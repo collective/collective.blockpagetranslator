@@ -1,0 +1,160 @@
+"""The sweep: what a save didn't translate in time, what was imported without
+a save, and a new language.
+
+A batch translates stale pages, one at a time, for about BATCH_SECONDS, each
+page in short transactions of its own (page_translation). One batch at a time
+per site: a claim on the site, in the database, so the web servers' timers
+(timer.py) never translate side by side; a claim older than CLAIM_SECONDS was
+abandoned (a crash, a restart) and is taken over.
+
+`sweep` runs batches until none are left, another process holds the claim, or
+a batch makes no progress: pages that can't be translated (a translator that
+refuses them) are logged, not retried forever. `translate-all` runs it from a
+shell, for a new language.
+"""
+
+from collective.blockpagetranslator import translate
+from collective.blockpagetranslator.page_translation import in_site
+from collective.blockpagetranslator.page_translation import is_source
+from collective.blockpagetranslator.page_translation import translate_page
+from collective.blockpagetranslator.settings import machine_languages
+from collective.blockpagetranslator.settings import translator
+from persistent.mapping import PersistentMapping
+from plone import api
+from plone.uuid.interfaces import IUUID
+from zope.annotation.interfaces import IAnnotations
+
+import logging
+import sys
+import time
+
+
+logger = logging.getLogger("collective.blockpagetranslator")
+
+CLAIM = "collective.blockpagetranslator.sweep"
+BATCH_SECONDS = 10.0
+CLAIM_SECONDS = 300.0
+# A page changed this recently is being translated by its save (on_save.py):
+# a sweep beside it would write the same page. The next round takes it if
+# it is still stale.
+GRACE_SECONDS = 30.0
+
+
+def claim(site, now: float) -> bool:
+    """Claim the site's sweep at `now` (time.time()); False if another
+    process holds a claim that isn't abandoned. Commits with the caller's
+    transaction."""
+    annotations = IAnnotations(site)
+    held = annotations.get(CLAIM)
+    if held is not None and now - held["at"] < CLAIM_SECONDS:
+        return False
+    annotations[CLAIM] = PersistentMapping(at=now)
+    return True
+
+
+def release(site) -> None:
+    IAnnotations(site).pop(CLAIM, None)
+
+
+def stale_pages(site) -> list[tuple[str, str]]:
+    """(path, uid) of each source page with a machine language to make or
+    update, in path order; not one changed in the last GRACE_SECONDS."""
+    if translator() is None:
+        return []
+    default = api.portal.get_registry_record("plone.default_language")
+    languages = [language for language in machine_languages() if language != default]
+    found = []
+    now = time.time()
+    for brain in site.portal_catalog.unrestrictedSearchResults(
+        Language=default, sort_on="path"
+    ):
+        page = brain._unrestrictedGetObject()
+        if not is_source(page):
+            continue
+        if now - page.modified().timeTime() < GRACE_SECONDS:
+            continue  # its save is translating it
+        for language in languages:
+            if not translate.has_translation(page, language):
+                break
+            translation = translate.translation_of(page, language)
+            if (
+                translate.mode(translation) == translate.MACHINE
+                and translate.plan(page, language).texts
+            ):
+                break
+        else:
+            continue
+        found.append(("/".join(page.getPhysicalPath()), IUUID(page)))
+    return found
+
+
+def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
+    """One batch: `{"translated": [paths], "remaining": [paths]}`, or
+    `{"busy": True}` when another process holds the site's claim. Run in a
+    thread with no transaction of its own (page_translation)."""
+    if not in_site(site_path, lambda site: claim(site, time.time()), commit=True):
+        return {"busy": True}
+    started = time.time()
+    logger.info("sweep batch on %s: started at %.3f", site_path, started)
+    try:
+        deadline = time.monotonic() + seconds
+        translated = []
+        for path, uid in in_site(site_path, stale_pages, commit=False):
+            if time.monotonic() >= deadline:
+                break
+            if translate_page(site_path, uid, deadline=time.monotonic() + seconds):
+                translated.append(path)
+        remaining = [path for path, _ in in_site(site_path, stale_pages, commit=False)]
+        return {"translated": translated, "remaining": remaining}
+    finally:
+        in_site(site_path, release, commit=True)
+        logger.info(
+            "sweep batch on %s: from %.3f to %.3f", site_path, started, time.time()
+        )
+
+
+def sweep(site_path: str, batch_seconds: float = BATCH_SECONDS) -> dict:
+    """Batches until none are left, the site is busy, or one makes no
+    progress."""
+    translated: list[str] = []
+    while True:
+        outcome = batch(site_path, batch_seconds)
+        if outcome.get("busy"):
+            return {"busy": True, "translated": translated}
+        translated += outcome["translated"]
+        if not outcome["remaining"]:
+            return {"translated": translated, "remaining": []}
+        if not outcome["translated"]:
+            logger.warning(
+                "%s: %d page(s) could not be translated: %s",
+                site_path,
+                len(outcome["remaining"]),
+                ", ".join(outcome["remaining"][:20]),
+            )
+            return {"translated": translated, "remaining": outcome["remaining"]}
+
+
+def main(argv: list[str] = sys.argv) -> int:
+    """`translate-all <zope.conf> <site path>`: sweep the site until nothing
+    is left, from a shell (a new language). Exits 1 if pages could not be
+    translated, 2 if the site is busy."""
+    import Zope2
+    from Zope2.Startup.run import make_wsgi_app
+
+    if len(argv) != 3:
+        print("usage: translate-all <zope.conf> <site path>", file=sys.stderr)
+        return 2
+    make_wsgi_app({}, argv[1])
+    Zope2.app()._p_jar.close()
+    outcome = sweep(argv[2])
+    print(f"translated {len(outcome['translated'])} page(s)")
+    if outcome.get("busy"):
+        print("busy: another process is sweeping this site", file=sys.stderr)
+        return 2
+    if outcome["remaining"]:
+        print(
+            f"{len(outcome['remaining'])} page(s) could not be translated",
+            file=sys.stderr,
+        )
+        return 1
+    return 0

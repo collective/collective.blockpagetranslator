@@ -10,13 +10,6 @@ from plone.app.testing import FunctionalTesting
 from pytest_plone import fixtures_factory
 from zope.configuration import xmlconfig
 
-import os
-
-
-# collective.taskqueue2 opens its queue on import, from HUEY_TASKQUEUE_URL: in
-# memory for the tests, as on a site that hasn't chosen another.
-os.environ.setdefault("HUEY_TASKQUEUE_URL", "memory://")
-
 
 class Layer(PloneSandboxLayer):
     defaultBases = (PLONE_APP_CONTENTTYPES_FIXTURE,)

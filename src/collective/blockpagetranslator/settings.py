@@ -1,13 +1,13 @@
 """A site's settings, in its registry (profiles/default/registry.xml).
 
 A site without the package's profile has none: machine translation is off
-there. The environment holds only what is the process's: the queue
-(HUEY_TASKQUEUE_URL) and its worker threads (HUEY_CONSUMER, HUEY_WORKERS).
+there. The environment holds only what is the process's: the sweep's token
+(BLOCKPAGETRANSLATOR_SWEEP_TOKEN, sweep.py).
 """
 
 from collective.blockpagetranslator.translators import TRANSLATORS
 from plone.registry.interfaces import IRegistry
-from zope.component import getUtility
+from zope.component import queryUtility
 
 
 PREFIX = "collective.blockpagetranslator"
@@ -16,8 +16,13 @@ MACHINE_LANGUAGES = f"{PREFIX}.machine_languages"
 
 
 def _registry():
-    registry = getUtility(IRegistry)
-    # Not installed on this site: no settings, and so no machine translation.
+    """The site's registry if the package is installed there. None where
+    there is no site registry (a Plone site being created: its own added
+    event comes before its registry) or no settings: machine translation is
+    off there."""
+    registry = queryUtility(IRegistry)
+    if registry is None:
+        return None
     return registry if TRANSLATOR in registry else None
 
 

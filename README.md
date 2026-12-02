@@ -26,13 +26,11 @@ this translates whole pages, and keeps them translated.
   has that fingerprint, so a job never overwrites an edit made while it ran.
   A block corrected by hand on a translation is marked for review rather than
   overwritten.
-- **Translation runs in the background, never in the editor's save.** After a
-  save commits, the item is queued (collective.taskqueue2, Huey); worker
-  threads translate it and write each translation in its own short
-  transaction. A periodic task requeues every block whose translation is
-  stale, so an in-memory queue that is lost on restart only delays the work.
-  The queue is a setting: in memory to begin with, Redis or SQLite when it
-  must be durable on its own.
+- **Translation is never inside the editor's save.** After a save commits,
+  the page is translated in the same request, every language at once, and the
+  results written in one short transaction of their own; what isn't done in
+  a few seconds is left for the sweep, an endpoint called on a schedule
+  (Setup, below).
 - **Translators** are named utilities: plone.app.multilingual's
   `IExternalTranslationService` where it is available (Google, and the
   services collective.translators adds), and a pseudo-localising translator
@@ -57,15 +55,36 @@ Its settings are in the site's registry:
   machine-translated into, from the site's default language. A language not
   listed is translated by people, or not at all.
 
-The queue is the process's, set in the environment:
+Translation happens in the web servers, with no background queue:
 
-- `HUEY_TASKQUEUE_URL`: collective.taskqueue2's queue. `memory://` to begin
-  with (a restart loses what was queued, and the sweep finds it again), or a
-  Redis or SQLite URL. Always set it: without it, taskqueue2 opens a SQLite
-  file in `/tmp` in every process.
-- `HUEY_CONSUMER=1`, `HUEY_WORKERS`: the worker threads. Set them on the web
-  instances' start command only, never in the app's environment: a script
-  started with them never exits.
+- **On save.** Once a save of a page in the site's default language commits,
+  the page is translated in the same request: every machine language at once,
+  each in one call to the translator, the results written in one short
+  transaction of their own. The request waits at most a few seconds; a
+  translator that fails or is slow never fails the save, and what isn't done
+  is left stale for the sweep.
+- **The sweep.** A timer in each web server translates stale pages, one at a
+  time, every `BLOCKPAGETRANSLATOR_SWEEP_SECONDS`. A claim on the site keeps
+  it to one web server at a time; a page changed in the last 30 seconds is
+  left to its save. `translate-all <zope.conf> <site path>` runs the same
+  sweep from a shell, to fill a new language.
+
+Set `BLOCKPAGETRANSLATOR_SWEEP_SECONDS` on the web server's start command
+only, never in the app's environment: the release, an import and every
+zconsole script start Zope too. In a process without it, nothing is
+translated on save either: a script's saves are left to the web servers'
+timers.
+
+Writes happen one at a time on purpose: every page's write touches the
+catalog's shared indexes, so writers side by side conflict. A write that meets
+a conflict runs again after a short random wait.
+
+## Trying it locally
+
+`make dev-instance`, `make dev-run`, `make dev-check`, `make dev-stop`: two
+web servers on one database (ZEO) with an English and French site, checked
+end to end (the timers, saves on both servers at once, sweeps never side by
+side). See `dev/check.py`.
 
 ## Machine and manual translations
 
@@ -86,6 +105,4 @@ machine translation has changes to make), and takes a POST
 
 ## Status
 
-Under development: nothing here is released yet. Done so far: search reads a
-block's HTML `searchableText` as text (an override of plone.restapi's blocks
-text extender, in `overrides.zcml`).
+Under development: nothing here is released yet.

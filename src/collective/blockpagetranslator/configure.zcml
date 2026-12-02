@@ -4,22 +4,27 @@
     xmlns:plone="http://namespaces.plone.org/plone"
     >
 
-  <!-- collective.taskqueue2's views use cmf.ManagePortal without including
-       where it is defined. -->
+  <!-- The permissions the services below name (cmf.ModifyPortalContent): a
+       real instance may load this package before Products.CMFCore. -->
   <include package="Products.CMFCore" file="permissions.zcml" />
-  <include package="collective.taskqueue2" />
 
-  <!-- A page in the site's default language is queued for translation once
-       its save commits (queue.py). -->
+  <!-- A page in the site's default language is translated once its save
+       commits (on_save.py). -->
   <subscriber
       for="plone.dexterity.interfaces.IDexterityContent
            zope.lifecycleevent.interfaces.IObjectModifiedEvent"
-      handler=".queue.queue_translation"
+      handler=".on_save.translate_on_save"
       />
   <subscriber
       for="plone.dexterity.interfaces.IDexterityContent
            zope.lifecycleevent.interfaces.IObjectAddedEvent"
-      handler=".queue.queue_translation"
+      handler=".on_save.translate_on_save"
+      />
+
+  <!-- The sweep's timer, in the web server only (timer.py). -->
+  <subscriber
+      for="zope.processlifetime.IProcessStarting"
+      handler=".timer.start"
       />
 
   <genericsetup:registerProfile

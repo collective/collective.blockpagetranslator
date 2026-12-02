@@ -1,0 +1,7 @@
+<zeo>
+  address localhost:@ZEOPORT@
+</zeo>
+<filestorage 1>
+  path @DEV@/Data.fs
+  blob-dir @DEV@/blobs
+</filestorage>

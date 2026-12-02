@@ -1,0 +1,220 @@
+"""Translating one page into the site's machine languages, outside any
+request's transaction.
+
+The work runs in a thread of its own, with its own database connection and
+transactions, as the system user: after a save commits, the request's thread
+is still finishing its transaction, and Plone's indexing queue and
+plone.app.multilingual work with the current thread's transaction. Per page:
+
+1. read, in a transaction that is aborted: which blocks of each language
+   changed (translate.plan); a manual translation is left out;
+2. translate, outside any transaction: every language at once, each in one
+   call holding all the page's changed blocks;
+3. write, in one short transaction: every language's results
+   (translate.apply, which refuses a block whose source changed meanwhile).
+
+Nothing is written once the deadline has passed: the page stays stale, for
+the sweep (sweep.py). A ConflictError (another writer: an editor, the sweep)
+runs the transaction again, up to ATTEMPTS times.
+"""
+
+from AccessControl.SecurityManagement import getSecurityManager
+from AccessControl.SecurityManagement import newSecurityManager
+from AccessControl.SecurityManagement import setSecurityManager
+from AccessControl.SpecialUsers import system as system_user
+from Acquisition import aq_chain
+from Acquisition import aq_inner
+from collective.blockpagetranslator import translate
+from collective.blockpagetranslator.settings import machine_languages
+from collective.blockpagetranslator.settings import translator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait
+from plone import api
+from plone.app.multilingual.interfaces import ILanguageRootFolder
+from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
+from plone.app.multilingual.interfaces import ITranslatable
+from plone.app.uuid.utils import uuidToObject
+from plone.base.interfaces import ILanguage
+from plone.restapi.behaviors import IBlocks
+from Testing.makerequest import makerequest
+from ZODB.POSException import ConflictError
+from zope.component.hooks import getSite
+from zope.component.hooks import setSite
+from zope.globalrequest import getRequest
+from zope.globalrequest import setRequest
+from zope.interface import alsoProvides
+
+import logging
+import time
+import transaction
+import Zope2
+
+
+logger = logging.getLogger("collective.blockpagetranslator")
+
+ATTEMPTS = 5
+# Before running again after a conflict: a random wait, longer each time, so
+# writers that met don't meet again at once.
+BACKOFF_SECONDS = 0.1
+
+
+def is_source(obj) -> bool:
+    """A page translation starts from: one in the site's default language,
+    inside that language's folder (plone.app.multilingual makes a translation
+    in the translated parent, so one of a page outside every language folder
+    would be made beside it). Not a language folder: its title is its
+    language's name, and its blocks are the home page's (with the templates,
+    not yet)."""
+    if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
+        return False
+    if ILanguageRootFolder.providedBy(obj):
+        return False
+    language = ILanguage(obj).get_language()
+    if not any(
+        ILanguageRootFolder.providedBy(parent)
+        and ILanguage(parent).get_language() == language
+        for parent in aq_chain(aq_inner(obj))[1:]
+    ):
+        return False
+    return language == api.portal.get_registry_record("plone.default_language")
+
+
+def in_site(site_path: str, work, *, commit: bool):
+    """`work(site)` in this thread's own connection and transaction, as the
+    system user; committed, or aborted when it only reads; run again on a
+    ConflictError. The thread's site, request and security manager are put
+    back after."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return _attempt(site_path, work, commit)
+        except ConflictError:
+            if attempt == ATTEMPTS:
+                raise
+            logger.info(
+                "conflict in %s, attempt %d of %d", site_path, attempt, ATTEMPTS
+            )
+    raise AssertionError("unreachable")
+
+
+def _attempt(site_path: str, work, commit: bool):
+    previous_site, previous_request = getSite(), getRequest()
+    previous_security = getSecurityManager()
+    transaction.begin()
+    app = makerequest(Zope2.app())
+    try:
+        site = app.unrestrictedTraverse(site_path)
+        setSite(site)
+        setRequest(app.REQUEST)
+        alsoProvides(app.REQUEST, IPloneAppMultilingualInstalled)
+        newSecurityManager(None, system_user)
+        result = work(site)
+        if commit:
+            transaction.commit()
+        else:
+            transaction.abort()
+        return result
+    except BaseException:
+        transaction.abort()
+        raise
+    finally:
+        setSecurityManager(previous_security)
+        setRequest(previous_request)
+        setSite(previous_site)
+        app._p_jar.close()
+
+
+def _page(uid: str):
+    page = uuidToObject(uid, unrestricted=True)
+    if page is None:
+        raise LookupError(f"no page {uid}")
+    return page
+
+
+def _read(site_path: str, uid: str):
+    """The site's translator, the page's language, and what each machine
+    language whose translation isn't manual needs."""
+
+    def read(site):
+        translate_text = translator()
+        if translate_text is None:
+            return None, None, {}
+        page = _page(uid)
+        source = ILanguage(page).get_language()
+        planned = {}
+        for language in machine_languages():
+            if language == source:
+                continue
+            exists = translate.has_translation(page, language)
+            if (
+                exists
+                and translate.mode(translate.translation_of(page, language))
+                != translate.MACHINE
+            ):
+                continue  # a person's: never written
+            plan = translate.plan(page, language)
+            if plan.texts or not exists:
+                planned[language] = plan
+        return translate_text, source, planned
+
+    return in_site(site_path, read, commit=False)
+
+
+def _translate_all(
+    translate_text, source: str, planned: dict, uid: str, deadline: float
+) -> dict:
+    """Every language's texts at once, each language in one call; the results
+    of those done by `deadline`. A language with nothing to send (a page that
+    is only made) has an empty result."""
+    results = {language: [] for language, plan in planned.items() if not plan.texts}
+    sending = {language: plan for language, plan in planned.items() if plan.texts}
+    if not sending:
+        return results
+    # Not a `with`: leaving one waits for every call, and a call still
+    # running at the deadline is left to finish on its own, its result unused.
+    pool = ThreadPoolExecutor(max_workers=len(sending))
+    try:
+        futures = {
+            pool.submit(
+                translate_text, [html for _, html in plan.texts], source, language
+            ): language
+            for language, plan in sending.items()
+        }
+        done, _ = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
+        for future in done:
+            language = futures[future]
+            if future.exception() is not None:
+                logger.warning(
+                    "translating %s into %s failed: %r",
+                    uid,
+                    language,
+                    future.exception(),
+                )
+            else:
+                results[language] = future.result()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return results
+
+
+def translate_page(site_path: str, uid: str, deadline: float) -> dict[str, dict]:
+    """Translate the page `uid` into each machine language whose translation
+    isn't manual; nothing written after `deadline` (time.monotonic()). Run in
+    a thread of its own. Returns each language's report; a language missing
+    from it was left for the sweep."""
+    translate_text, source, planned = _read(site_path, uid)
+    if not planned:
+        return {}
+    results = _translate_all(translate_text, source, planned, uid, deadline)
+    if not results or time.monotonic() > deadline:
+        return {}
+
+    def write(site):
+        page = _page(uid)
+        return {
+            language: translate.apply(page, language, planned[language], texts)
+            for language, texts in results.items()
+        }
+
+    reports = in_site(site_path, write, commit=True)
+    logger.info("translated %s: %s", uid, reports)
+    return reports
