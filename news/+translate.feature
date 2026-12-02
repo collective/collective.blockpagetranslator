@@ -1,0 +1,1 @@
+Translate a page into its translations block by block (`translate`): only blocks whose source changed are sent, each translated block follows the source's structure and its other fields, a block corrected by hand is kept and flagged for review, and a result for a source changed meanwhile is refused. The page's title and description are translated with it. @djay
