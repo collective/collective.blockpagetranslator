@@ -28,6 +28,7 @@ classifiers = [
 ]
 dependencies = [
     "Products.CMFPlone",
+    "lxml",
     "plone.api",
     "plone.app.multilingual",
     "plone.restapi",

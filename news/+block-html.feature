@@ -1,0 +1,1 @@
+Read a block's `searchableText` HTML into its fields, and write a translation of it back into a block by each field's path, with no block schema (`block_html`): plain text set, rich text rebuilt keeping each element's data from the block written into, references left alone. @djay
