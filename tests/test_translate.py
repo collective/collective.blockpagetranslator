@@ -59,7 +59,6 @@ def page(multilingual):
     )
     en.blocks = {"a": card("First"), "b": slate_block("Words")}
     en.blocks_layout = {"items": ["a", "b"]}
-    ITranslationManager(en).add_translation("fr")
     return en
 
 
@@ -118,12 +117,14 @@ def test_a_block_corrected_by_hand_survives_and_is_flagged(page):
 
 
 def test_a_result_for_a_source_changed_meanwhile_is_refused(page):
+    translate.translate_item(page, Fake())
+    page.blocks = {**page.blocks, "a": card("Second")}
     planned = translate.plan(page, "fr")
     results = Fake()([html for _, html in planned.texts], "en", "fr")
     page.blocks = {**page.blocks, "a": card("Changed while it ran")}
     report = translate.apply(page, "fr", planned, results)
     assert report["refused"] == ["a"]
-    assert fr(page).blocks.get("a", {}).get("title") != "FR First"
+    assert fr(page).blocks["a"]["title"] == "FR First"
 
 
 def test_a_container_s_blocks_are_translated(page):

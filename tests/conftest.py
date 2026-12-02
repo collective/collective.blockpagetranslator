@@ -6,8 +6,16 @@ from plone.app.contenttypes.testing import PLONE_APP_CONTENTTYPES_FIXTURE
 from plone.app.testing import applyProfile
 from plone.app.testing import IntegrationTesting
 from plone.app.testing import PloneSandboxLayer
+from plone.app.testing import FunctionalTesting
 from pytest_plone import fixtures_factory
 from zope.configuration import xmlconfig
+
+import os
+
+
+# collective.taskqueue2 opens its queue on import, from HUEY_TASKQUEUE_URL: in
+# memory for the tests, as on a site that hasn't chosen another.
+os.environ.setdefault("HUEY_TASKQUEUE_URL", "memory://")
 
 
 class Layer(PloneSandboxLayer):
@@ -49,10 +57,18 @@ class MultilingualLayer(PloneSandboxLayer):
         from plone import api
         from plone.app.multilingual.browser.setup import SetupMultilingualSite
 
-        api.portal.set_registry_record("plone.available_languages", ["en", "fr"])
+        api.portal.set_registry_record("plone.available_languages", ["en", "fr", "de"])
         api.portal.set_registry_record("plone.default_language", "en")
         applyProfile(portal, "plone.app.multilingual:default")
         SetupMultilingualSite().setupSite(portal)
+        applyProfile(portal, "collective.blockpagetranslator:default")
+        # Machine-translated into French; German is translated by people.
+        api.portal.set_registry_record(
+            "collective.blockpagetranslator.machine_languages", ["fr"]
+        )
+        api.portal.set_registry_record(
+            "collective.blockpagetranslator.translator", "stub"
+        )
 
 
 MULTILINGUAL = MultilingualLayer()
@@ -67,9 +83,14 @@ MULTILINGUAL_TESTING = IntegrationTesting(
     bases=(MULTILINGUAL,), name="BlockPageTranslator:MultilingualTesting"
 )
 
+MULTILINGUAL_FUNCTIONAL = FunctionalTesting(
+    bases=(MULTILINGUAL,), name="BlockPageTranslator:MultilingualFunctional"
+)
+
 globals().update(
     fixtures_factory((
         (INTEGRATION_TESTING, "integration"),
         (MULTILINGUAL_TESTING, "multilingual"),
+        (MULTILINGUAL_FUNCTIONAL, "multilingual_functional"),
     ))
 )

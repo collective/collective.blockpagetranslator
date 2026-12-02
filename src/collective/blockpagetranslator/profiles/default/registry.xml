@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<registry>
+  <!-- The languages pages are machine-translated into, from the site's
+       default language: a subset of the site's languages. A language not
+       listed is translated by people, or not at all. -->
+  <record name="collective.blockpagetranslator.machine_languages">
+    <field type="plone.registry.field.List">
+      <title>Machine-translated languages</title>
+      <value_type type="plone.registry.field.TextLine" />
+    </field>
+    <value />
+  </record>
+  <!-- The translator: "stub" (each field marked with its language), or empty
+       for none, which turns machine translation off. -->
+  <record name="collective.blockpagetranslator.translator">
+    <field type="plone.registry.field.TextLine">
+      <title>Translator</title>
+      <required>False</required>
+    </field>
+    <value></value>
+  </record>
+</registry>
