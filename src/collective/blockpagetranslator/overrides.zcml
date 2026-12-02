@@ -1,0 +1,10 @@
+<configure xmlns="http://namespaces.zope.org/zope">
+
+  <!-- In place of plone.restapi's, under its name: a block's searchableText
+       is read as HTML when it holds markup (indexers.py). -->
+  <adapter
+      factory=".indexers.HTMLBlocksSearchableTextExtender"
+      name="IBlocks"
+      />
+
+</configure>
