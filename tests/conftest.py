@@ -34,10 +34,42 @@ class Layer(PloneSandboxLayer):
 
 FIXTURE = Layer()
 
+
+class MultilingualLayer(PloneSandboxLayer):
+    """The site in English and French, with plone.app.multilingual's setup."""
+
+    defaultBases = (FIXTURE,)
+
+    def setUpZope(self, app, configurationContext):
+        import plone.app.multilingual
+
+        self.loadZCML(package=plone.app.multilingual)
+
+    def setUpPloneSite(self, portal):
+        from plone import api
+        from plone.app.multilingual.browser.setup import SetupMultilingualSite
+
+        api.portal.set_registry_record("plone.available_languages", ["en", "fr"])
+        api.portal.set_registry_record("plone.default_language", "en")
+        applyProfile(portal, "plone.app.multilingual:default")
+        SetupMultilingualSite().setupSite(portal)
+
+
+MULTILINGUAL = MultilingualLayer()
+
 INTEGRATION_TESTING = IntegrationTesting(
     bases=(FIXTURE,), name="BlockPageTranslator:IntegrationTesting"
 )
 
 pytest_plugins = ["pytest_plone"]
 
-globals().update(fixtures_factory(((INTEGRATION_TESTING, "integration"),)))
+MULTILINGUAL_TESTING = IntegrationTesting(
+    bases=(MULTILINGUAL,), name="BlockPageTranslator:MultilingualTesting"
+)
+
+globals().update(
+    fixtures_factory((
+        (INTEGRATION_TESTING, "integration"),
+        (MULTILINGUAL_TESTING, "multilingual"),
+    ))
+)

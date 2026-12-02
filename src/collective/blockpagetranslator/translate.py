@@ -1,0 +1,276 @@
+"""Translating a page into its translations, block by block.
+
+Each block's `searchableText` HTML is the source (block_html). A translation
+keeps a record per block, in an annotation: the fingerprint of the source HTML
+it was made from, the fingerprint of the HTML it wrote, and that HTML. So:
+
+- **Only what changed is sent.** A block whose source fingerprint is the
+  record's is not sent again.
+- **The translation follows the source's structure,** its layout and its
+  blocks, at any depth (`blocks` and `data.blocks`, as plone.restapi's indexer
+  visits them). Each block is the source's, with its translation written over
+  it, so a field the HTML doesn't hold (a link's address, an image) follows
+  the source. A block with no text is copied; a block the source no longer
+  has goes.
+- **A block corrected by hand is left alone,** and flagged for review: its
+  HTML is no longer what was written.
+- **A result is written only for the source it was made from.** `plan` reads
+  what to send, `apply` writes the results; a block whose source changed in
+  between is refused, so a long job never writes over an edit made meanwhile.
+
+The page's own title and description are translated with the blocks, under
+the key "".
+"""
+
+from collective.blockpagetranslator import block_html
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
+from dataclasses import field
+from html import escape
+from persistent.list import PersistentList
+from persistent.mapping import PersistentMapping
+from plone import api
+from plone.app.multilingual.interfaces import ITranslationManager
+from plone.base.interfaces import ILanguage
+from zope.annotation.interfaces import IAnnotations
+
+
+ANNOTATION = "collective.blockpagetranslator"
+PAGE = ""  # the key of the page's own fields
+
+# What a translator is: the HTML of each block, the source language and the
+# target language, to the translated HTML of each, in the same order.
+Translator = Callable[[list[str], str, str], list[str]]
+
+
+@dataclass
+class Plan:
+    texts: list[tuple[str, str]] = field(default_factory=list)  # (key, source HTML)
+    fingerprints: dict[str, str] = field(default_factory=dict)
+
+
+def _state(translation) -> PersistentMapping:
+    annotations = IAnnotations(translation)
+    if ANNOTATION not in annotations:
+        annotations[ANNOTATION] = PersistentMapping(
+            records=PersistentMapping(), review=PersistentList()
+        )
+    return annotations[ANNOTATION]
+
+
+def needs_review(translation) -> list[str]:
+    """The blocks an editor corrected on `translation`, which translation no
+    longer writes over."""
+    return sorted(_state(translation)["review"])
+
+
+def _page_html(obj) -> str:
+    return "".join(
+        f'<div data-field="{name}">{escape(value, quote=False)}</div>'
+        for name in ("title", "description")
+        if (value := getattr(obj, name, "") or "")
+    )
+
+
+def _containers(block: dict) -> list[tuple[list[str], dict]]:
+    """The block maps plone.restapi's indexer visits in a block: its own
+    `blocks` and `data.blocks`, with where they are."""
+    found = []
+    if isinstance(block.get("blocks"), dict):
+        found.append((["blocks"], block))
+    if isinstance(block.get("data"), dict) and isinstance(
+        block["data"].get("blocks"), dict
+    ):
+        found.append((["data", "blocks"], block["data"]))
+    return found
+
+
+def _texts(blocks: dict, prefix: str = ""):
+    """(key, block) for every block at any depth, with its key: its id, under
+    its container's key."""
+    for block_id, block in blocks.items():
+        key = f"{prefix}{block_id}"
+        yield key, block
+        for _, holder in _containers(block):
+            yield from _texts(holder["blocks"], f"{key}/")
+
+
+def _find(blocks: dict, key: str) -> dict | None:
+    node: dict | None = None
+    current = blocks
+    for part in key.split("/"):
+        node = current.get(part) if isinstance(current, dict) else None
+        if node is None:
+            return None
+        nested = [holder["blocks"] for _, holder in _containers(node)]
+        current = nested[0] if nested else {}
+    return node
+
+
+def _corrected(record, current_html: str) -> bool:
+    return (
+        record is not None and block_html.fingerprint(current_html) != record["written"]
+    )
+
+
+def _translation(source, language: str, create: bool):
+    manager = ITranslationManager(source)
+    if manager.has_translation(language):
+        return manager.get_translation(language)
+    return manager.add_translation(language) if create else None
+
+
+def plan(source, language: str) -> Plan:
+    """What to send to translate `source` into `language`: each block whose
+    source changed since its translation was made, unless an editor corrected
+    its translation."""
+    translation = _translation(source, language, create=False)
+    records = _state(translation)["records"] if translation is not None else {}
+    target_blocks = getattr(translation, "blocks", None) or {}
+    planned = Plan()
+    candidates = [
+        (PAGE, _page_html(source), _page_html(translation) if translation else "")
+    ]
+    for key, block in _texts(source.blocks or {}):
+        current = _find(target_blocks, key)
+        candidates.append((
+            key,
+            block.get("searchableText") or "",
+            (current or {}).get("searchableText") or "",
+        ))
+    for key, html, current in candidates:
+        if not html:
+            continue
+        record = records.get(key)
+        fingerprint = block_html.fingerprint(html)
+        if record is not None and (
+            record["source"] == fingerprint or _corrected(record, current)
+        ):
+            continue
+        planned.texts.append((key, html))
+        planned.fingerprints[key] = fingerprint
+    return planned
+
+
+class _Builder:
+    """The translation's blocks, from the source's, the records and the new
+    results."""
+
+    def __init__(self, state, results: dict[str, str], fingerprints: dict[str, str]):
+        self.records = state["records"]
+        self.review = state["review"]
+        self.results = results
+        self.fingerprints = fingerprints
+
+    def blocks(
+        self, source_blocks: dict, target_blocks: dict, prefix: str = ""
+    ) -> dict:
+        return {
+            block_id: self.block(
+                block, target_blocks.get(block_id), f"{prefix}{block_id}"
+            )
+            for block_id, block in source_blocks.items()
+        }
+
+    def block(self, source: dict, target: dict | None, key: str) -> dict:
+        html = source.get("searchableText") or ""
+        record = self.records.get(key)
+        if (
+            html
+            and target is not None
+            and _corrected(record, target.get("searchableText") or "")
+        ):
+            if key not in self.review:
+                self.review.append(key)
+            return deepcopy(target)
+        if html and key in self.results:
+            translated = self.results[key]
+            self.records[key] = PersistentMapping(
+                source=self.fingerprints[key],
+                written=block_html.fingerprint(translated),
+                translated=translated,
+            )
+            out = {
+                **block_html.write_back(source, translated),
+                "searchableText": translated,
+            }
+        elif (
+            html
+            and record is not None
+            and record["source"] == block_html.fingerprint(html)
+        ):
+            out = {
+                **block_html.write_back(source, record["translated"]),
+                "searchableText": record["translated"],
+            }
+        elif html and target is not None:
+            out = deepcopy(target)  # not translated yet: the last translation stays
+        else:
+            out = deepcopy(source)
+        for path, holder in _containers(source):
+            target_holder = target or {}
+            for part in path[:-1]:
+                target_holder = target_holder.get(part) or {}
+            nested = self.blocks(
+                holder["blocks"], target_holder.get("blocks") or {}, f"{key}/"
+            )
+            out_holder = out
+            for part in path[:-1]:
+                out_holder = out_holder[part]
+            out_holder["blocks"] = nested
+            out_holder["blocks_layout"] = deepcopy(holder.get("blocks_layout"))
+        return out
+
+
+def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
+    """Write `results` (the translations of `planned.texts`, in order) into
+    `source`'s translation into `language`, made if it has none. A result
+    whose source changed since `planned` is refused."""
+    if len(results) != len(planned.texts):
+        raise ValueError(f"{len(results)} results for {len(planned.texts)} texts")
+    current = {PAGE: _page_html(source)}
+    current.update({
+        key: block.get("searchableText") or ""
+        for key, block in _texts(source.blocks or {})
+    })
+    accepted, refused = {}, []
+    for (key, _), translated in zip(planned.texts, results, strict=True):
+        if block_html.fingerprint(current.get(key, "")) != planned.fingerprints[key]:
+            refused.append(key)
+        else:
+            accepted[key] = translated
+    translation = _translation(source, language, create=True)
+    state = _state(translation)
+    builder = _Builder(state, accepted, planned.fingerprints)
+    translation.blocks = builder.blocks(
+        source.blocks or {}, getattr(translation, "blocks", None) or {}
+    )
+    translation.blocks_layout = deepcopy(source.blocks_layout)
+    if PAGE in accepted:
+        page = block_html.write_back({"title": "", "description": ""}, accepted[PAGE])
+        translation.title = page["title"]
+        translation.description = page["description"]
+        state["records"][PAGE] = PersistentMapping(
+            source=planned.fingerprints[PAGE],
+            written=block_html.fingerprint(_page_html(translation)),
+            translated=accepted[PAGE],
+        )
+    translation.reindexObject()
+    return {"translated": sorted(accepted), "refused": sorted(refused)}
+
+
+def translate_item(source, translator: Translator) -> dict[str, dict]:
+    """Translate `source` into every other language of the site, sending only
+    what changed. In one transaction: the background job (queue.py) plans and
+    applies in separate ones."""
+    language = ILanguage(source).get_language()
+    reports = {}
+    for target in api.portal.get_registry_record("plone.available_languages"):
+        if target == language:
+            continue
+        planned = plan(source, target)
+        texts = [html for _, html in planned.texts]
+        results = translator(texts, language, target) if texts else []
+        reports[target] = apply(source, target, planned, results)
+    return reports
