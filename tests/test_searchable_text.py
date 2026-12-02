@@ -59,3 +59,17 @@ def test_a_block_without_searchable_text_is_indexed_as_before(portal):
     }
     page(portal, "slate", slate)
     assert found(portal, "Slate") == ["slate"]
+
+
+def test_inline_markup_stays_inside_its_word(portal):
+    # Only block elements (and line breaks) part words, as Inka's plain text does.
+    html = (
+        '<div data-field="value" data-format="slate">'
+        '<p>un<u>believ</u>able H<sub>2</sub>O re<a href="/x">ad</a></p>'
+        "<ul><li>one</li><li>two</li></ul>line<br>break</div>"
+    )
+    page(portal, "inline", {"@type": "slate", "searchableText": html})
+    for word in ("unbelievable", "H2O", "read", "one", "two", "line", "break"):
+        assert found(portal, word) == ["inline"], word
+    for part in ("believ", "able"):
+        assert found(portal, part) == [], part
