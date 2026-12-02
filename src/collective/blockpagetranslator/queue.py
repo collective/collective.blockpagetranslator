@@ -33,6 +33,7 @@ from plone.base.interfaces import ILanguage
 from plone.restapi.behaviors import IBlocks
 from plone.uuid.interfaces import IUUID
 from Testing.makerequest import makerequest
+from ZODB.POSException import ConflictError
 from zope.component.hooks import getSite
 from zope.component.hooks import setSite
 from zope.globalrequest import getRequest
@@ -74,15 +75,39 @@ def queue_translation(obj, event) -> None:
     transaction.get().addAfterCommitHook(after_commit)
 
 
+# A conflict dooms only the transaction it is in: the task runs again in a
+# fresh one, up to this many times in all.
+ATTEMPTS = 3
+
+
 def _in_site(site_path: str, work, *, commit: bool):
     """`work(site)` in its own connection and transaction, as the system user;
     committed, or aborted when it only reads. The thread's site, request and
-    security manager are put back after."""
+    security manager are put back after.
+
+    Workers run side by side, and with editors: a task can read something
+    another transaction then changes, the catalog's shared indexes most of
+    all. ZODB dooms the task's transaction with a ConflictError (RelStorage's
+    CacheHasNewerTidError is one), and `work` runs again, in a fresh
+    transaction and connection."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return _attempt(site_path, work, commit)
+        except ConflictError:
+            if attempt == ATTEMPTS:
+                raise
+            logger.info(
+                "conflict in %s, attempt %d of %d", site_path, attempt, ATTEMPTS
+            )
+    raise AssertionError("unreachable")
+
+
+def _attempt(site_path: str, work, commit: bool):
     previous_site, previous_request = getSite(), getRequest()
     previous_security = getSecurityManager()
+    transaction.begin()
     app = makerequest(Zope2.app())
     try:
-        transaction.begin()
         site = app.unrestrictedTraverse(site_path)
         setSite(site)
         setRequest(app.REQUEST)

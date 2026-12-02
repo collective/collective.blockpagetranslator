@@ -1,0 +1,1 @@
+A background translation that meets a conflict (another transaction changed something it read, such as the catalog's indexes) runs again in a fresh transaction, up to three times, instead of failing. @djay

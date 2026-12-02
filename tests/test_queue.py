@@ -155,3 +155,43 @@ def test_the_sweep_queues_what_is_stale(site):
     assert french(site).blocks["a"]["title"] == "[fr] First"
     assert queue.sweep_site("/".join(site.getPhysicalPath())) == []
     assert drain() == 0
+
+
+def test_a_task_that_meets_a_conflict_runs_again(site):
+    # A read conflict (RelStorage's CacheHasNewerTidError is one) dooms only
+    # that transaction: the task runs again in a fresh one.
+    from ZODB.POSException import ReadConflictError
+
+    calls = []
+
+    def work(portal):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ReadConflictError("stale")
+        return "done"
+
+    path = "/".join(site.getPhysicalPath())
+    assert queue._in_site(path, work, commit=False) == "done"
+    assert len(calls) == 2
+
+
+def test_a_task_that_keeps_meeting_conflicts_fails(site):
+    from ZODB.POSException import ConflictError
+
+    def work(portal):
+        raise ConflictError("always")
+
+    with pytest.raises(ConflictError):
+        queue._in_site("/".join(site.getPhysicalPath()), work, commit=False)
+
+
+def test_a_task_reads_what_was_committed_after_the_last_one(site):
+    english_page(site)
+    transaction.commit()
+    assert french(site).blocks["a"]["title"] == "[fr] First"
+    page = site["en"]["report"]
+    page.blocks = {"a": card("Second")}
+    transaction.commit()
+    # Not queued (no event): run as the sweep would, after another commit.
+    queue.translate_page("/".join(site.getPhysicalPath()), page.UID())
+    assert french(site).blocks["a"]["title"] == "[fr] Second"
