@@ -57,10 +57,18 @@ class MultilingualLayer(PloneSandboxLayer):
         from plone import api
         from plone.app.multilingual.browser.setup import SetupMultilingualSite
 
-        api.portal.set_registry_record("plone.available_languages", ["en", "fr"])
+        api.portal.set_registry_record("plone.available_languages", ["en", "fr", "de"])
         api.portal.set_registry_record("plone.default_language", "en")
         applyProfile(portal, "plone.app.multilingual:default")
         SetupMultilingualSite().setupSite(portal)
+        applyProfile(portal, "collective.blockpagetranslator:default")
+        # Machine-translated into French; German is translated by people.
+        api.portal.set_registry_record(
+            "collective.blockpagetranslator.machine_languages", ["fr"]
+        )
+        api.portal.set_registry_record(
+            "collective.blockpagetranslator.translator", "stub"
+        )
 
 
 MULTILINGUAL = MultilingualLayer()

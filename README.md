@@ -47,11 +47,18 @@ this translates whole pages, and keeps them translated.
 
 ## Setup
 
-Settings are environment variables:
+Install the profile (`collective.blockpagetranslator:default`) on the site.
+Its settings are in the site's registry:
 
-- `BLOCKPAGETRANSLATOR_TRANSLATOR`: the translator, which turns translation
-  on. `stub` marks each field `[<language>] `, to try a site in a language
-  before paying for one. With none set, nothing is translated.
+- `collective.blockpagetranslator.translator`: the translator, which turns
+  machine translation on. `stub` marks each field `[<language>] `, to try a
+  site in a language before paying for one. Empty: off.
+- `collective.blockpagetranslator.machine_languages`: the languages pages are
+  machine-translated into, from the site's default language. A language not
+  listed is translated by people, or not at all.
+
+The queue is the process's, set in the environment:
+
 - `HUEY_TASKQUEUE_URL`: collective.taskqueue2's queue. `memory://` to begin
   with (a restart loses what was queued, and the sweep finds it again), or a
   Redis or SQLite URL. Always set it: without it, taskqueue2 opens a SQLite
@@ -60,8 +67,22 @@ Settings are environment variables:
   instances' start command only, never in the app's environment: a script
   started with them never exits.
 
-Translation starts from a page in the site's default language, never from a
-translation or a language folder.
+## Machine and manual translations
+
+Translation starts from a page in the site's default language. A translation
+it makes is marked machine, and only machine translations are written to:
+
+- a translation a person made is manual, and never written to;
+- an editor can take a machine translation over (it becomes manual), and hand
+  it back (every block is translated afresh), or hand back one block they
+  corrected;
+- a block an editor corrected in a machine translation is kept, and flagged
+  for review.
+
+`@machine-translation` on any page of a translation group answers each
+language's status (machine, manual or missing; the blocks to review; whether
+machine translation has changes to make), and takes a POST
+`{"action": "take-over" | "hand-back" | "hand-back-block", "language": …, "block": …}`.
 
 ## Status
 

@@ -8,11 +8,11 @@ which refuses a result whose source changed meanwhile (translate.apply). A
 periodic task queues every page whose translation is stale, so a queue lost
 on a restart only delays the work.
 
-A site turns translation on by naming its translator in the environment,
-BLOCKPAGETRANSLATOR_TRANSLATOR (`stub`, translators.TRANSLATORS); with none
-set, nothing is queued. The queue is taskqueue2's: HUEY_TASKQUEUE_URL
-(`memory://`, or Redis or SQLite to outlive a restart), and HUEY_CONSUMER=1
-on the web instances only (a script would never exit).
+A site turns translation on in its settings (settings.py): its translator
+and its machine-translated languages; with no translator, nothing is queued.
+The queue is the process's: taskqueue2's HUEY_TASKQUEUE_URL (`memory://`, or
+Redis or SQLite to outlive a restart), and HUEY_CONSUMER=1 on the web
+instances only (a script would never exit).
 """
 
 from AccessControl.SecurityManagement import getSecurityManager
@@ -20,7 +20,8 @@ from AccessControl.SecurityManagement import newSecurityManager
 from AccessControl.SecurityManagement import setSecurityManager
 from AccessControl.SpecialUsers import system as system_user
 from collective.blockpagetranslator import translate
-from collective.blockpagetranslator.translators import TRANSLATORS
+from collective.blockpagetranslator.settings import machine_languages
+from collective.blockpagetranslator.settings import translator
 from collective.taskqueue2.huey_config import huey_taskqueue
 from huey import crontab
 from plone import api
@@ -39,24 +40,11 @@ from zope.globalrequest import setRequest
 from zope.interface import alsoProvides
 
 import logging
-import os
 import transaction
 import Zope2
 
 
 logger = logging.getLogger("collective.blockpagetranslator")
-
-SETTING = "BLOCKPAGETRANSLATOR_TRANSLATOR"
-
-
-def translator() -> translate.Translator | None:
-    """The site's translator, or None when the site names none."""
-    name = os.environ.get(SETTING)
-    if not name:
-        return None
-    if name not in TRANSLATORS:
-        raise KeyError(f"{SETTING}={name!r}: not one of {sorted(TRANSLATORS)}")
-    return TRANSLATORS[name]
 
 
 def _is_source(obj) -> bool:
@@ -124,22 +112,28 @@ def _page(uid: str):
 
 
 def run_translation(site_path: str, uid: str) -> dict[str, dict]:
-    """Translate the page `uid` into each other language of the site."""
-    translate_text = translator()
-    if translate_text is None:
-        return {}
+    """Translate the page `uid` into each of the site's machine-translated
+    languages whose translation is not manual."""
 
     def languages(site):
+        # The site's settings are read in the site.
+        if translator() is None:
+            return None, None, []
         page = _page(uid)
         source = ILanguage(page).get_language()
         targets = [
             lang
-            for lang in api.portal.get_registry_record("plone.available_languages")
+            for lang in machine_languages()
             if lang != source
+            and (
+                not translate.has_translation(page, lang)
+                or translate.mode(translate.translation_of(page, lang))
+                == translate.MACHINE
+            )
         ]
-        return source, targets
+        return translator(), source, targets
 
-    source, targets = _in_site(site_path, languages, commit=False)
+    translate_text, source, targets = _in_site(site_path, languages, commit=False)
     reports = {}
     for target in targets:
         planned = _in_site(
@@ -172,17 +166,14 @@ def translate_page(site_path: str, uid: str) -> None:
 
 
 def sweep_site(site_path: str) -> list[str]:
-    """Queue every page of the site whose translation is stale; their paths."""
-    if translator() is None:
-        return []
+    """Queue every page of the site whose machine translation is stale or
+    missing; their paths."""
 
     def stale(site):
+        if translator() is None:
+            return []
         default = api.portal.get_registry_record("plone.default_language")
-        languages = [
-            lang
-            for lang in api.portal.get_registry_record("plone.available_languages")
-            if lang != default
-        ]
+        languages = [lang for lang in machine_languages() if lang != default]
         found = []
         catalog = api.portal.get_tool("portal_catalog")
         for brain in catalog.unrestrictedSearchResults(Language=default):
@@ -205,9 +196,8 @@ def sweep_site(site_path: str) -> list[str]:
 
 @huey_taskqueue.periodic_task(crontab(minute="*/10"))
 def sweep() -> None:
-    """Every ten minutes, every Plone site: what a lost queue left stale."""
-    if translator() is None:
-        return
+    """Every ten minutes, every Plone site: what a lost queue left stale. A
+    site that doesn't translate queues nothing (sweep_site)."""
     app = Zope2.app()
     try:
         sites = [

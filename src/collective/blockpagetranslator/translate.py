@@ -20,9 +20,15 @@ it was made from, the fingerprint of the HTML it wrote, and that HTML. So:
 
 The page's own title and description are translated with the blocks, under
 the key "".
+
+**Only machine translations are written to.** A translation this step makes
+is marked machine. One without the mark (a person's) is manual, and so is one
+an editor took over (mode.py): plan sends nothing for it, and apply refuses.
+Only the site's machine-translated languages are made (settings.py).
 """
 
 from collective.blockpagetranslator import block_html
+from collective.blockpagetranslator.settings import machine_languages
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -50,13 +56,26 @@ class Plan:
     fingerprints: dict[str, str] = field(default_factory=dict)
 
 
+MACHINE = "machine"
+MANUAL = "manual"
+
+
 def _state(translation) -> PersistentMapping:
+    """The step's record on a translation it made. One it didn't make has
+    none: see mode()."""
     annotations = IAnnotations(translation)
     if ANNOTATION not in annotations:
         annotations[ANNOTATION] = PersistentMapping(
-            records=PersistentMapping(), review=PersistentList()
+            mode=MACHINE, records=PersistentMapping(), review=PersistentList()
         )
     return annotations[ANNOTATION]
+
+
+def mode(translation) -> str:
+    """MACHINE for a translation this step writes; MANUAL for one a person
+    made, or an editor took over."""
+    state = IAnnotations(translation).get(ANNOTATION)
+    return state["mode"] if state is not None else MANUAL
 
 
 def needs_review(translation) -> list[str]:
@@ -116,6 +135,10 @@ def _corrected(record, current_html: str) -> bool:
 
 def has_translation(source, language: str) -> bool:
     return ITranslationManager(source).has_translation(language)
+
+
+def translation_of(source, language: str):
+    return ITranslationManager(source).get_translation(language)
 
 
 def _translation(source, language: str, create: bool):
@@ -255,6 +278,11 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
             refused.append(key)
         else:
             accepted[key] = translated
+    existing = _translation(source, language, create=False)
+    if existing is not None and mode(existing) != MACHINE:
+        raise ValueError(
+            f"{'/'.join(existing.getPhysicalPath())} is manual: not written"
+        )
     translation = _translation(source, language, create=True)
     state = _state(translation)
     builder = _Builder(state, accepted, planned.fingerprints)
@@ -276,13 +304,17 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
 
 
 def translate_item(source, translator: Translator) -> dict[str, dict]:
-    """Translate `source` into every other language of the site, sending only
-    what changed. In one transaction: the background job (queue.py) plans and
-    applies in separate ones."""
+    """Translate `source` into each of the site's machine-translated languages
+    whose translation is not manual, sending only what changed. In one
+    transaction: the background job (queue.py) plans and applies in separate
+    ones."""
     language = ILanguage(source).get_language()
     reports = {}
-    for target in api.portal.get_registry_record("plone.available_languages"):
+    for target in machine_languages():
         if target == language:
+            continue
+        existing = _translation(source, target, create=False)
+        if existing is not None and mode(existing) != MACHINE:
             continue
         planned = plan(source, target)
         texts = [html for _, html in planned.texts]

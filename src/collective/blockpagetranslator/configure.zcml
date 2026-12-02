@@ -1,4 +1,8 @@
-<configure xmlns="http://namespaces.zope.org/zope">
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    xmlns:genericsetup="http://namespaces.zope.org/genericsetup"
+    xmlns:plone="http://namespaces.plone.org/plone"
+    >
 
   <!-- collective.taskqueue2's views use cmf.ManagePortal without including
        where it is defined. -->
@@ -16,6 +20,31 @@
       for="plone.dexterity.interfaces.IDexterityContent
            zope.lifecycleevent.interfaces.IObjectAddedEvent"
       handler=".queue.queue_translation"
+      />
+
+  <genericsetup:registerProfile
+      name="default"
+      title="Block page translator"
+      description="Machine translation of block pages into the site's languages"
+      directory="profiles/default"
+      provides="Products.GenericSetup.interfaces.EXTENSION"
+      />
+
+  <!-- A translation group's machine translation: GET its status, POST to
+       take a translation over or hand it back (mode.py). -->
+  <plone:service
+      method="GET"
+      factory=".mode.Get"
+      for="plone.app.multilingual.interfaces.ITranslatable"
+      permission="zope2.View"
+      name="@machine-translation"
+      />
+  <plone:service
+      method="POST"
+      factory=".mode.Post"
+      for="plone.app.multilingual.interfaces.ITranslatable"
+      permission="cmf.ModifyPortalContent"
+      name="@machine-translation"
       />
 
 </configure>

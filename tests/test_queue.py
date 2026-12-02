@@ -33,9 +33,13 @@ def site(multilingual_functional, monkeypatch):
     portal = multilingual_functional["portal"]
     setRoles(portal, TEST_USER_ID, ["Manager"])
     alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
-    monkeypatch.setenv(queue.SETTING, "stub")
     huey_taskqueue.flush()
     return portal
+
+
+def set_translator(portal, name):
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", name)
+    transaction.commit()
 
 
 def drain() -> int:
@@ -86,6 +90,13 @@ def test_saving_an_english_page_translates_it_once_it_commits(site):
     assert fr.title == "[fr] Report"
 
 
+def test_only_the_machine_languages_are_made(site):
+    english_page(site)
+    transaction.commit()
+    french(site)
+    assert not ITranslationManager(site["en"]["report"]).has_translation("de")
+
+
 def test_a_translation_takes_its_source_s_workflow_state(site):
     page = english_page(site)
     api.content.transition(page, to_state="published")
@@ -119,26 +130,26 @@ def test_saving_a_translation_queues_nothing(site):
     assert huey_taskqueue.pending_count() == 0
 
 
-def test_without_a_translator_nothing_is_queued(site, monkeypatch):
-    monkeypatch.delenv(queue.SETTING)
+def test_without_a_translator_nothing_is_queued(site):
+    set_translator(site, "")
     english_page(site)
     transaction.commit()
     assert french(site) is None
 
 
-def test_an_unknown_translator_fails_the_save_loudly(site, monkeypatch):
-    monkeypatch.setenv(queue.SETTING, "nosuch")
+def test_an_unknown_translator_fails_the_save_loudly(site):
+    set_translator(site, "nosuch")
     with pytest.raises(KeyError, match="nosuch"):
         english_page(site)
     transaction.abort()
 
 
-def test_the_sweep_queues_what_is_stale(site, monkeypatch):
-    monkeypatch.delenv(queue.SETTING)
+def test_the_sweep_queues_what_is_stale(site):
+    set_translator(site, "")
     english_page(site)
     transaction.commit()
     assert french(site) is None
-    monkeypatch.setenv(queue.SETTING, "stub")
+    set_translator(site, "stub")
     queued = queue.sweep_site("/".join(site.getPhysicalPath()))
     assert queued == ["/".join(site["en"]["report"].getPhysicalPath())]
     assert french(site).blocks["a"]["title"] == "[fr] First"
