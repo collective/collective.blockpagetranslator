@@ -15,6 +15,8 @@ Redis or SQLite to outlive a restart), and HUEY_CONSUMER=1 on the web
 instances only (a script would never exit).
 """
 
+from Acquisition import aq_chain
+from Acquisition import aq_inner
 from AccessControl.SecurityManagement import getSecurityManager
 from AccessControl.SecurityManagement import newSecurityManager
 from AccessControl.SecurityManagement import setSecurityManager
@@ -48,12 +50,23 @@ logger = logging.getLogger("collective.blockpagetranslator")
 
 
 def _is_source(obj) -> bool:
-    """A page translation starts from: one in the site's default language.
+    """A page translation starts from: one in the site's default language,
+    inside that language's folder.
     Not a language folder: its title is its language's name, and its blocks
     are the home page's, translated with the templates (not yet)."""
     if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
         return False
     if ILanguageRootFolder.providedBy(obj):
+        return False
+    # Inside its language's folder: plone.app.multilingual makes a translation
+    # in the translated parent, so one of a page outside every language folder
+    # would be made beside it, outside them too.
+    language = ILanguage(obj).get_language()
+    if not any(
+        ILanguageRootFolder.providedBy(parent)
+        and ILanguage(parent).get_language() == language
+        for parent in aq_chain(aq_inner(obj))[1:]
+    ):
         return False
     default = api.portal.get_registry_record("plone.default_language")
     return ILanguage(obj).get_language() == default

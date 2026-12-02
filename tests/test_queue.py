@@ -155,3 +155,34 @@ def test_the_sweep_queues_what_is_stale(site):
     assert french(site).blocks["a"]["title"] == "[fr] First"
     assert queue.sweep_site("/".join(site.getPhysicalPath())) == []
     assert drain() == 0
+
+
+def outside_page(portal):
+    """An English page outside the English folder (as content imported at the
+    site root, never moved into its language's folder)."""
+    from plone.base.interfaces import ILanguage
+
+    page = api.content.create(portal, "Document", id="outside", title="Outside")
+    ILanguage(page).set_language("en")
+    page.blocks = {"a": card("Outside")}
+    page.blocks_layout = {"items": ["a"]}
+    page.reindexObject()
+    return page
+
+
+def test_a_page_outside_its_language_s_folder_is_not_translated(site):
+    # Its translation would be made beside it, outside every language folder.
+    from zope.event import notify
+    from zope.lifecycleevent import ObjectModifiedEvent
+
+    notify(ObjectModifiedEvent(outside_page(site)))  # saved, as an editor would
+    transaction.commit()
+    assert huey_taskqueue.pending_count() == 0
+
+
+def test_the_sweep_leaves_a_page_outside_its_language_s_folder_alone(site):
+    set_translator(site, "")
+    outside_page(site)
+    transaction.commit()
+    set_translator(site, "stub")
+    assert queue.sweep_site("/".join(site.getPhysicalPath())) == []
