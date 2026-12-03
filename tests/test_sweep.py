@@ -128,3 +128,36 @@ def test_a_page_just_saved_is_left_to_its_save(site, monkeypatch):
     assert sweep.batch(path(site), seconds=10) == {"translated": [], "remaining": []}
     monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
     assert sweep.batch(path(site), seconds=10)["remaining"] == []
+
+
+def test_a_page_whose_write_meets_a_conflict_waits_for_the_next_round(
+    site, monkeypatch, caplog
+):
+    # Nobody waits for the sweep: no retry, so it never competes with
+    # editors' saves; it says so, and a later round translates the page. Not
+    # reported as a page that can't be translated.
+    from collective.blockpagetranslator import page_translation
+    from ZODB.POSException import ConflictError
+
+    import logging
+
+    caplog.set_level(logging.INFO, logger="collective.blockpagetranslator")
+    writes = []
+    real = page_translation._attempt
+
+    def attempt(site_path, work, commit):
+        if commit and work.__name__ == "write":
+            writes.append(site_path)
+            if len(writes) <= 5:
+                raise ConflictError("an editor's save")
+        return real(site_path, work, commit)
+
+    monkeypatch.setattr(page_translation, "_attempt", attempt)
+    first = sweep.sweep(path(site), batch_seconds=10)
+    assert len(writes) == 5  # one attempt for each of the 5 pages
+    assert first["translated"] == []
+    assert len(first["remaining"]) == 5
+    assert "could not be translated" not in caplog.text
+    assert "next round" in caplog.text
+    assert sweep.sweep(path(site), batch_seconds=10)["remaining"] == []
+    assert translated(site) == 5

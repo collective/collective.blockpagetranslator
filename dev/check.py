@@ -3,8 +3,9 @@
 Through HTTP, as visitors and editors would, and from the servers' logs:
 1. the sweep's timers, with no call from here, translate every English page;
 2. nothing is made outside /fr, and /stray (outside /en) isn't translated;
-3. 20 pages saved at once, half on each server, all end up translated: on
-   their save, or by a timer;
+3. three editors saving at once, on both servers, four pages each: every
+   save succeeds, and every page ends up translated, on its save or by a
+   timer;
 4. no two sweep batches ever ran at the same time, on either server;
 5. no traceback in either server's log.
 
@@ -19,6 +20,7 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 
@@ -84,20 +86,36 @@ if call(PORTS[0], "GET", "/++api++/stray/@translations").get("items"):
 print("OK   nothing outside /fr; /stray untranslated")
 
 
+EDITORS = 3
+PAGES_EACH = 4
+
+
 def save(n):
     port = PORTS[n % len(PORTS)]
     page = call(port, "GET", f"/++api++/en/page-{n}")
     blocks = page["blocks"]
     key = next(k for k, b in blocks.items() if b.get("@type") == "teaser")
     blocks[key] = {**blocks[key], "title": f"Edited {n}", "searchableText": f'<div data-field="title">Edited {n}</div>'}
-    call(port, "PATCH", f"/++api++/en/page-{n}", {"blocks": blocks})
+    try:
+        call(port, "PATCH", f"/++api++/en/page-{n}", {"blocks": blocks})
+    except urllib.error.HTTPError as error:
+        return (n, error.code)
+    return None
 
 
-with ThreadPoolExecutor(max_workers=10) as pool:
-    list(pool.map(save, range(20)))
-on_save = [n for n in range(20) if card_title(french(n)) == f"[fr] Edited {n}"]
-wait_until("20 pages saved at once on both servers", range(20), lambda n: f"[fr] Edited {n}")
-print(f"OK   20 pages saved at once on both servers: {len(on_save)} on their save, {20 - len(on_save)} by a timer")
+def editor(first):
+    # One editor saves their pages one after another.
+    return [r for r in (save(n) for n in range(first, EDITORS * PAGES_EACH, EDITORS)) if r]
+
+
+with ThreadPoolExecutor(max_workers=EDITORS) as pool:
+    failed = [r for rs in pool.map(editor, range(EDITORS)) for r in rs]
+if failed:
+    fail(f"editors' saves failed: {failed}")
+edited = range(EDITORS * PAGES_EACH)
+on_save = [n for n in edited if card_title(french(n)) == f"[fr] Edited {n}"]
+wait_until(f"{EDITORS} editors saving at once", edited, lambda n: f"[fr] Edited {n}")
+print(f"OK   {EDITORS} editors saving at once, {len(edited)} saves: all saved; {len(on_save)} translated on their save, {len(edited) - len(on_save)} by a timer")
 
 logs = {port: (DEV / f"{port}.log").read_text() for port in PORTS}
 batches = sorted(
