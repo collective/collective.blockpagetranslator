@@ -12,10 +12,13 @@ plone.app.multilingual work with the current thread's transaction. Per page:
    call holding all the page's changed blocks;
 3. write, in one short transaction: every language's results
    (translate.apply, which refuses a block whose source changed meanwhile).
+   A save's write that meets a ConflictError (another editor's save) runs
+   again until its deadline; the sweep's doesn't, and the page waits for a
+   later round.
 
 Nothing is written once the deadline has passed: the page stays stale, for
-the sweep (sweep.py). A ConflictError (another writer: an editor, the sweep)
-runs the transaction again, up to ATTEMPTS times.
+the sweep (sweep.py). A read that meets a ConflictError runs again, up to
+ATTEMPTS times; a write, only on a save (3).
 """
 
 from AccessControl.SecurityManagement import getSecurityManager
@@ -46,6 +49,7 @@ from zope.interface import alsoProvides
 
 import logging
 import time
+import random
 import transaction
 import Zope2
 
@@ -62,14 +66,14 @@ def is_source(obj) -> bool:
     """A page translation starts from: one in the site's default language,
     inside that language's folder (plone.app.multilingual makes a translation
     in the translated parent, so one of a page outside every language folder
-    would be made beside it). Not a language folder: its title is its
-    language's name, and its blocks are the home page's (with the templates,
-    not yet)."""
+    would be made beside it). The default language's folder is one too: it
+    holds the home page's blocks, and its translations are the other
+    language folders (translate.py leaves their titles alone)."""
     if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
         return False
-    if ILanguageRootFolder.providedBy(obj):
-        return False
     language = ILanguage(obj).get_language()
+    if ILanguageRootFolder.providedBy(obj):
+        return language == api.portal.get_registry_record("plone.default_language")
     if not any(
         ILanguageRootFolder.providedBy(parent)
         and ILanguage(parent).get_language() == language
@@ -79,20 +83,32 @@ def is_source(obj) -> bool:
     return language == api.portal.get_registry_record("plone.default_language")
 
 
-def in_site(site_path: str, work, *, commit: bool):
+def in_site(
+    site_path: str,
+    work,
+    *,
+    commit: bool,
+    attempts: int = ATTEMPTS,
+    deadline: float | None = None,
+):
     """`work(site)` in this thread's own connection and transaction, as the
     system user; committed, or aborted when it only reads; run again on a
-    ConflictError. The thread's site, request and security manager are put
-    back after."""
-    for attempt in range(1, ATTEMPTS + 1):
+    ConflictError, up to `attempts` times and not after `deadline`
+    (time.monotonic()). The thread's site, request and security manager are
+    put back after."""
+    for attempt in range(1, attempts + 1):
         try:
             return _attempt(site_path, work, commit)
         except ConflictError:
-            if attempt == ATTEMPTS:
+            backoff = random.uniform(0, BACKOFF_SECONDS * attempt)  # noqa: S311 (jitter, not security)
+            if attempt == attempts or (
+                deadline is not None and time.monotonic() + backoff > deadline
+            ):
                 raise
             logger.info(
-                "conflict in %s, attempt %d of %d", site_path, attempt, ATTEMPTS
+                "conflict in %s, attempt %d of %d", site_path, attempt, attempts
             )
+            time.sleep(backoff)
     raise AssertionError("unreachable")
 
 
@@ -196,11 +212,15 @@ def _translate_all(
     return results
 
 
-def translate_page(site_path: str, uid: str, deadline: float) -> dict[str, dict]:
+def translate_page(
+    site_path: str, uid: str, deadline: float, *, retry: bool
+) -> dict[str, dict]:
     """Translate the page `uid` into each machine language whose translation
     isn't manual; nothing written after `deadline` (time.monotonic()). Run in
     a thread of its own. Returns each language's report; a language missing
-    from it was left for the sweep."""
+    from it was left for the sweep. With `retry` (a save: its editor waits
+    for it), a write that meets a conflict runs again until the deadline;
+    without (the sweep: nobody waits), the ConflictError is raised at once."""
     translate_text, source, planned = _read(site_path, uid)
     if not planned:
         return {}
@@ -215,6 +235,12 @@ def translate_page(site_path: str, uid: str, deadline: float) -> dict[str, dict]
             for language, texts in results.items()
         }
 
-    reports = in_site(site_path, write, commit=True)
+    reports = in_site(
+        site_path,
+        write,
+        commit=True,
+        attempts=ATTEMPTS if retry else 1,
+        deadline=deadline,
+    )
     logger.info("translated %s: %s", uid, reports)
     return reports

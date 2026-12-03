@@ -1,0 +1,1 @@
+Translation on save retries a write that meets another editor's save, with a growing random pause, until its time limit; the sweep doesn't retry, and leaves the page for its next round. A save and its own new page are translated once, not twice.

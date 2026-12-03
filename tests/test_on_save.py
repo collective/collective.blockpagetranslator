@@ -8,6 +8,7 @@ save: what isn't done in time is left stale, for the sweep (test_sweep.py).
 from collective.blockpagetranslator import on_save
 from collective.blockpagetranslator import translators
 from plone import api
+from plone.uuid.interfaces import IUUID
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.testing import setRoles
@@ -125,13 +126,28 @@ def test_a_failing_translator_never_fails_the_save(site, monkeypatch):
     assert translation(site, "fr") is None  # stale, for the sweep
 
 
+def deadlines(monkeypatch) -> list[float]:
+    """The deadline each save's translation is given (time.monotonic()):
+    measured from it, not from before the save, a slow commit on a busy
+    machine doesn't count against the time limit."""
+    given = []
+    real = on_save.translate_page
+
+    def recording(site_path, uid, deadline, *, retry):
+        given.append(deadline)
+        return real(site_path, uid, deadline, retry=retry)
+
+    monkeypatch.setattr(on_save, "translate_page", recording)
+    return given
+
+
 def test_what_isn_t_done_in_time_is_left_for_the_sweep(site, monkeypatch):
     monkeypatch.setattr(on_save, "TIME_LIMIT", 0.2)
     use(monkeypatch, Recorder(delay=2.0))
-    started = time.monotonic()
+    given = deadlines(monkeypatch)
     save_english(site)
-    # The save didn't wait for the translator.
-    assert time.monotonic() - started < 1.5
+    # The save didn't wait for the translator's 2 seconds.
+    assert time.monotonic() - given[0] < 1.0
     assert translation(site, "fr") is None
 
 
@@ -180,40 +196,70 @@ def test_with_no_site_registry_translation_is_off(site):
         setSite(current)
 
 
-def test_a_write_that_keeps_conflicting_is_left_for_the_sweep(
-    site, monkeypatch, caplog
-):
-    # Other writers busy with every attempt: a warning, not an error in the
-    # thread; the page stays stale.
+def conflicting_writes(monkeypatch, times):
+    """The first `times` attempts to write a translation meet a ConflictError
+    (another editor's save); returns the list of write attempts."""
     from collective.blockpagetranslator import page_translation
     from ZODB.POSException import ConflictError
 
+    writes = []
+    real = page_translation._attempt
+
+    def attempt(site_path, work, commit):
+        if commit and work.__name__ == "write":
+            writes.append(time.monotonic())
+            if len(writes) <= times:
+                raise ConflictError("an editor's save")
+        return real(site_path, work, commit)
+
+    monkeypatch.setattr(page_translation, "_attempt", attempt)
+    monkeypatch.setattr(page_translation, "BACKOFF_SECONDS", 0.05)
+    return writes
+
+
+def test_a_write_that_meets_a_conflict_on_save_is_retried(site, monkeypatch):
+    # The editor waits for it: one conflict doesn't leave their page stale.
     use(monkeypatch, Recorder())
-    real = page_translation.in_site
+    writes = conflicting_writes(monkeypatch, times=1)
+    save_english(site)
+    assert len(writes) == 2
+    assert translation(site, "fr") is not None
 
-    def conflicting(site_path, work, *, commit):
-        if commit:
-            raise ConflictError("busy")
-        return real(site_path, work, commit=commit)
 
-    monkeypatch.setattr(page_translation, "in_site", conflicting)
+def test_a_write_that_keeps_conflicting_on_save_gives_up_by_its_time_limit(
+    site, monkeypatch, caplog
+):
+    # Never past the time limit, no error in the thread, and the page stays
+    # stale for the sweep.
+    from collective.blockpagetranslator import on_save
+
+    use(monkeypatch, Recorder())
+    monkeypatch.setattr(on_save, "TIME_LIMIT", 1.0)
+    writes = conflicting_writes(monkeypatch, times=1000)
+    given = deadlines(monkeypatch)
     errors = []
     monkeypatch.setattr(
         threading, "excepthook", lambda args: errors.append(args.exc_type)
     )
     save_english(site)
+    assert len(writes) > 1
+    assert writes[-1] <= given[0]
     assert errors == []
     assert "left for the sweep" in caplog.text
     assert translation(site, "fr") is None
 
 
-def test_a_process_without_the_timer_does_not_translate_on_save(site, monkeypatch):
-    # A script (the release, an import, a site's content apply) saves many
-    # pages in one go: the web servers' timers translate them, not the script.
-    from collective.blockpagetranslator import timer
+def test_adding_a_page_doesn_t_translate_the_folder_it_is_added_to(site, monkeypatch):
+    # The home page (/en) is a source, but a page added to it changes none of
+    # its blocks: only the new page is translated.
+    from collective.blockpagetranslator import on_save
 
-    recorder = use(monkeypatch, Recorder())
-    monkeypatch.delenv(timer.SETTING, raising=False)
-    save_english(site)
-    assert recorder.calls == []
-    assert translation(site, "fr") is None
+    use(monkeypatch, Recorder())
+    translated = []
+    monkeypatch.setattr(
+        on_save,
+        "translate_page",
+        lambda site_path, uid, deadline, *, retry: translated.append(uid),
+    )
+    page = save_english(site)
+    assert translated == [IUUID(page)]

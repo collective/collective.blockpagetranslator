@@ -22,6 +22,7 @@ from collective.blockpagetranslator.settings import translator
 from persistent.mapping import PersistentMapping
 from plone import api
 from plone.uuid.interfaces import IUUID
+from ZODB.POSException import ConflictError
 from zope.annotation.interfaces import IAnnotations
 
 import logging
@@ -89,23 +90,35 @@ def stale_pages(site) -> list[tuple[str, str]]:
 
 
 def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
-    """One batch: `{"translated": [paths], "remaining": [paths]}`, or
-    `{"busy": True}` when another process holds the site's claim. Run in a
-    thread with no transaction of its own (page_translation)."""
+    """One batch: `{"translated": [paths], "remaining": [paths]}`, with
+    `"conflicted": [paths]` when pages' writes met editors' saves (left for a
+    later round), or `{"busy": True}` when another process holds the site's
+    claim. Run in a thread with no transaction of its own
+    (page_translation)."""
     if not in_site(site_path, lambda site: claim(site, time.time()), commit=True):
         return {"busy": True}
     started = time.time()
     logger.info("sweep batch on %s: started at %.3f", site_path, started)
     try:
         deadline = time.monotonic() + seconds
-        translated = []
+        translated, conflicted = [], []
         for path, uid in in_site(site_path, stale_pages, commit=False):
             if time.monotonic() >= deadline:
                 break
-            if translate_page(site_path, uid, deadline=time.monotonic() + seconds):
+            try:
+                done = translate_page(
+                    site_path, uid, deadline=time.monotonic() + seconds, retry=False
+                )
+            except ConflictError:
+                conflicted.append(path)  # editors are saving: a later round
+                continue
+            if done:
                 translated.append(path)
         remaining = [path for path, _ in in_site(site_path, stale_pages, commit=False)]
-        return {"translated": translated, "remaining": remaining}
+        outcome = {"translated": translated, "remaining": remaining}
+        if conflicted:
+            outcome["conflicted"] = conflicted
+        return outcome
     finally:
         in_site(site_path, release, commit=True)
         logger.info(
@@ -124,6 +137,13 @@ def sweep(site_path: str, batch_seconds: float = BATCH_SECONDS) -> dict:
         translated += outcome["translated"]
         if not outcome["remaining"]:
             return {"translated": translated, "remaining": []}
+        if not outcome["translated"] and outcome.get("conflicted"):
+            logger.info(
+                "%s: editors are saving; %d page(s) wait for the next round",
+                site_path,
+                len(outcome["remaining"]),
+            )
+            return {"translated": translated, "remaining": outcome["remaining"]}
         if not outcome["translated"]:
             logger.warning(
                 "%s: %d page(s) could not be translated: %s",
