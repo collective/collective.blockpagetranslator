@@ -18,6 +18,7 @@ from plone.restapi.behaviors import IBlocks
 from plone.uuid.interfaces import IUUID
 from ZODB.POSException import ConflictError
 from zope.component.hooks import getSite
+from zope.container.interfaces import IContainerModifiedEvent
 
 import logging
 import os
@@ -38,6 +39,10 @@ def translate_on_save(obj, event) -> None:
     # What the object is first: a Plone site being created is Dexterity too,
     # and has no settings yet.
     if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
+        return
+    # A child added to or removed from it: none of its own blocks changed
+    # (the home page, /en, gets one for every page added to it).
+    if IContainerModifiedEvent.providedBy(event):
         return
     # Only in a web server, where the sweep's timer is set: a script (the
     # release, an import) saves many pages in one go, and the timers

@@ -1,0 +1,1 @@
+The home page is translated: the default language's folder is a source, and the other language folders (which plone.app.multilingual makes) are machine translations until an editor takes one over. They keep their language's name as their title. A page added to a folder no longer translates the folder.

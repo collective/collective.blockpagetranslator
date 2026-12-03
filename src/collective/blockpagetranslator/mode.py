@@ -31,9 +31,10 @@ MISSING = "missing"
 
 def take_over(translation) -> None:
     """Machine translation never writes to `translation` again."""
-    state = IAnnotations(translation).get(translate.ANNOTATION)
-    if state is None:
+    if translate.mode(translation) == translate.MANUAL:
         return  # a person's already
+    # A language folder has no record until machine translation writes it.
+    state = translate._state(translation)
     state["mode"] = translate.MANUAL
     state["review"] = PersistentList()
 

@@ -66,14 +66,14 @@ def is_source(obj) -> bool:
     """A page translation starts from: one in the site's default language,
     inside that language's folder (plone.app.multilingual makes a translation
     in the translated parent, so one of a page outside every language folder
-    would be made beside it). Not a language folder: its title is its
-    language's name, and its blocks are the home page's (with the templates,
-    not yet)."""
+    would be made beside it). The default language's folder is one too: it
+    holds the home page's blocks, and its translations are the other
+    language folders (translate.py leaves their titles alone)."""
     if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
         return False
-    if ILanguageRootFolder.providedBy(obj):
-        return False
     language = ILanguage(obj).get_language()
+    if ILanguageRootFolder.providedBy(obj):
+        return language == api.portal.get_registry_record("plone.default_language")
     if not any(
         ILanguageRootFolder.providedBy(parent)
         and ILanguage(parent).get_language() == language

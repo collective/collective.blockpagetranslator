@@ -37,6 +37,7 @@ from html import escape
 from persistent.list import PersistentList
 from persistent.mapping import PersistentMapping
 from plone import api
+from plone.app.multilingual.interfaces import ILanguageRootFolder
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.base.interfaces import ILanguage
 from zope.annotation.interfaces import IAnnotations
@@ -73,9 +74,12 @@ def _state(translation) -> PersistentMapping:
 
 def mode(translation) -> str:
     """MACHINE for a translation this step writes; MANUAL for one a person
-    made, or an editor took over."""
+    made, or an editor took over. A language folder plone.app.multilingual
+    made (the home page in another language) is MACHINE until taken over."""
     state = IAnnotations(translation).get(ANNOTATION)
-    return state["mode"] if state is not None else MANUAL
+    if state is not None:
+        return state["mode"]
+    return MACHINE if ILanguageRootFolder.providedBy(translation) else MANUAL
 
 
 def needs_review(translation) -> list[str]:
@@ -92,6 +96,10 @@ def _source_html(block: dict) -> str:
 
 
 def _page_html(obj) -> str:
+    """The page's own title and description, to translate. None for a
+    language folder: its title is its language's name."""
+    if obj is None or ILanguageRootFolder.providedBy(obj):
+        return ""
     return "".join(
         f'<div data-field="{name}">{escape(value, quote=False)}</div>'
         for name in ("title", "description")
@@ -174,9 +182,7 @@ def plan(source, language: str) -> Plan:
     records = stored["records"] if stored is not None else {}
     target_blocks = getattr(translation, "blocks", None) or {}
     planned = Plan()
-    candidates = [
-        (PAGE, _page_html(source), _page_html(translation) if translation else "")
-    ]
+    candidates = [(PAGE, _page_html(source), _page_html(translation))]
     for key, block in _texts(source.blocks or {}):
         current = _find(target_blocks, key)
         candidates.append((
