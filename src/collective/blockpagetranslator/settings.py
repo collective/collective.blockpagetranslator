@@ -26,6 +26,11 @@ def _registry():
     return registry if TRANSLATOR in registry else None
 
 
+def installed() -> bool:
+    """The package's profile is installed on the current site."""
+    return _registry() is not None
+
+
 def translator():
     """The site's translator, or None when machine translation is off there.
     A name that is no translator raises."""

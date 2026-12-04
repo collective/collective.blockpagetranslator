@@ -21,6 +21,13 @@
       handler=".on_save.translate_on_save"
       />
 
+  <!-- A translation made in this transaction takes its fixed uid when it is
+       registered (uids.py). -->
+  <subscriber
+      for="plone.app.multilingual.events.ITranslationRegisteredEvent"
+      handler=".uids.assign_on_registration"
+      />
+
   <!-- The sweep's timer, in the web server only (timer.py). -->
   <subscriber
       for="zope.processlifetime.IProcessStarting"

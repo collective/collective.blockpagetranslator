@@ -27,8 +27,11 @@ an editor took over (mode.py): plan sends nothing for it, and apply refuses.
 Only the site's machine-translated languages are made (settings.py).
 """
 
+from Acquisition import aq_chain
+from Acquisition import aq_inner
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator.settings import machine_languages
+from collective.blockpagetranslator.uids import translation_uid
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -38,9 +41,15 @@ from persistent.list import PersistentList
 from persistent.mapping import PersistentMapping
 from plone import api
 from plone.app.multilingual.interfaces import ILanguageRootFolder
+from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
+from plone.app.uuid.utils import uuidToObject
 from plone.base.interfaces import ILanguage
+from plone.restapi.behaviors import IBlocks
+from plone.uuid.interfaces import IUUID
 from zope.annotation.interfaces import IAnnotations
+
+import re
 
 
 ANNOTATION = "collective.blockpagetranslator"
@@ -49,6 +58,80 @@ PAGE = ""  # the key of the page's own fields
 # What a translator is: the HTML of each block, the source language and the
 # target language, to the translated HTML of each, in the same order.
 Translator = Callable[[list[str], str, str], list[str]]
+
+
+def is_source(obj) -> bool:
+    """A page translation starts from: one in the site's default language,
+    inside that language's folder (plone.app.multilingual makes a translation
+    in the translated parent, so one of a page outside every language folder
+    would be made beside it). The default language's folder is one too: it
+    holds the home page's blocks, and its translations are the other
+    language folders (translate.py leaves their titles alone)."""
+    if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
+        return False
+    language = ILanguage(obj).get_language()
+    if ILanguageRootFolder.providedBy(obj):
+        return language == api.portal.get_registry_record("plone.default_language")
+    if not any(
+        ILanguageRootFolder.providedBy(parent)
+        and ILanguage(parent).get_language() == language
+        for parent in aq_chain(aq_inner(obj))[1:]
+    ):
+        return False
+    return language == api.portal.get_registry_record("plone.default_language")
+
+
+# A link as plone.restapi stores it: to an item by its uid.
+_RESOLVEUID = re.compile(r"resolveuid/([0-9a-f]{32})")
+
+
+class _Links:
+    """Switches a translation's links to the pages' translations into its
+    language (#688): a link to a page in the default language goes to that
+    page's translation, the one it has, or the one machine translation will
+    make (its uid is known before it exists, uids.py). A link to anything
+    else (a file with no translation, an item outside the language folders,
+    a page translated by people and not yet) is kept."""
+
+    def __init__(self, language: str):
+        self.language = language
+        self.machine = language in machine_languages()
+        self.default = api.portal.get_registry_record("plone.default_language")
+        self.found: dict[str, str] = {}
+
+    def uid(self, uid: str) -> str:
+        if uid not in self.found:
+            self.found[uid] = self._translated(uid) or uid
+        return self.found[uid]
+
+    def _translated(self, uid: str) -> str | None:
+        target = uuidToObject(uid, unrestricted=True)
+        if target is None or not ITranslatable.providedBy(target):
+            return None
+        if ILanguage(target).get_language() != self.default:
+            return None
+        manager = ITranslationManager(target)
+        if manager.has_translation(self.language):
+            return IUUID(manager.get_translation(self.language))
+        if self.machine and is_source(target):
+            return translation_uid(uid, self.language)
+        return None
+
+    def switch(self, value):
+        """`value` with each stored link switched; search text, which holds
+        no link, as it is."""
+        if isinstance(value, str):
+            return _RESOLVEUID.sub(
+                lambda m: f"resolveuid/{self.uid(m.group(1))}", value
+            )
+        if isinstance(value, dict):
+            return {
+                k: v if k == "searchableText" else self.switch(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [self.switch(v) for v in value]
+        return value
 
 
 @dataclass
@@ -298,8 +381,8 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
     translation = _translation(source, language, create=True)
     state = _state(translation)
     builder = _Builder(state, accepted, planned.fingerprints)
-    translation.blocks = builder.blocks(
-        source.blocks or {}, getattr(translation, "blocks", None) or {}
+    translation.blocks = _Links(language).switch(
+        builder.blocks(source.blocks or {}, getattr(translation, "blocks", None) or {})
     )
     translation.blocks_layout = deepcopy(source.blocks_layout)
     if PAGE in accepted:

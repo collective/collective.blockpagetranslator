@@ -25,20 +25,14 @@ from AccessControl.SecurityManagement import getSecurityManager
 from AccessControl.SecurityManagement import newSecurityManager
 from AccessControl.SecurityManagement import setSecurityManager
 from AccessControl.SpecialUsers import system as system_user
-from Acquisition import aq_chain
-from Acquisition import aq_inner
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait
-from plone import api
-from plone.app.multilingual.interfaces import ILanguageRootFolder
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
-from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.uuid.utils import uuidToObject
 from plone.base.interfaces import ILanguage
-from plone.restapi.behaviors import IBlocks
 from Testing.makerequest import makerequest
 from ZODB.POSException import ConflictError
 from zope.component.hooks import getSite
@@ -60,27 +54,6 @@ ATTEMPTS = 5
 # Before running again after a conflict: a random wait, longer each time, so
 # writers that met don't meet again at once.
 BACKOFF_SECONDS = 0.1
-
-
-def is_source(obj) -> bool:
-    """A page translation starts from: one in the site's default language,
-    inside that language's folder (plone.app.multilingual makes a translation
-    in the translated parent, so one of a page outside every language folder
-    would be made beside it). The default language's folder is one too: it
-    holds the home page's blocks, and its translations are the other
-    language folders (translate.py leaves their titles alone)."""
-    if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
-        return False
-    language = ILanguage(obj).get_language()
-    if ILanguageRootFolder.providedBy(obj):
-        return language == api.portal.get_registry_record("plone.default_language")
-    if not any(
-        ILanguageRootFolder.providedBy(parent)
-        and ILanguage(parent).get_language() == language
-        for parent in aq_chain(aq_inner(obj))[1:]
-    ):
-        return False
-    return language == api.portal.get_registry_record("plone.default_language")
 
 
 def in_site(

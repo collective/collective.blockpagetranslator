@@ -10,7 +10,7 @@ the sweep (sweep.py) does it.
 """
 
 from collective.blockpagetranslator import timer
-from collective.blockpagetranslator.page_translation import is_source
+from collective.blockpagetranslator.translate import is_source
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import translator
 from plone.app.multilingual.interfaces import ITranslatable
