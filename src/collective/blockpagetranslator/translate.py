@@ -36,9 +36,11 @@ alone. Only the site's machine-translated languages are made (settings.py).
 
 from Acquisition import aq_chain
 from Acquisition import aq_inner
+from Acquisition import aq_parent
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator.behaviors import FIELD
 from collective.blockpagetranslator.behaviors import IMachineTranslation
+from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.uids import translation_uid
 from collections.abc import Callable
@@ -234,7 +236,13 @@ def _translation(source, language: str, create: bool):
         return manager.get_translation(language)
     if not create:
         return None
-    translation = manager.add_translation(language)
+    folder = aq_parent(aq_inner(source))
+    if keeps_ids(source) and keeps_ids(folder):
+        # Its translation goes in its folder's (ids.py).
+        _translation(folder, language, create=True)
+    manager.add_translation(language)
+    # Got again: registering it may have renamed it (ids.py).
+    translation = manager.get_translation(language)
     state = api.content.get_state(source, default=None)
     if state is not None and api.content.get_state(translation, default=None) != state:
         api.content.transition(translation, to_state=state)

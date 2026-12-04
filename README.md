@@ -37,6 +37,13 @@ this translates whole pages, and keeps them translated.
   profile adds to every type with blocks): what each was translated from, and
   what was written. One whose text is no longer what was written is a
   person's, and left alone.
+- **A folder can keep its contents' ids.** Set `keep_ids` to true in a
+  folder's `machine_translation` record, and every translation of an item in
+  it is at the same path in its language's folder: /en/templates/footer's
+  French is /fr/templates/footer. For a site that finds items by path.
+  Machine translation makes the folders' translations first; a translation a
+  person makes is renamed to the item's id; one that can't be there is
+  refused.
 - **Translation is never inside the editor's save.** After a save commits,
   the page is translated in the same request, every language at once, and the
   results written in one short transaction of their own; what isn't done in

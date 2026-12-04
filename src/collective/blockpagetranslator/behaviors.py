@@ -7,6 +7,9 @@ field: for each, the fingerprint of the source text it was translated from
 and of the text written. It is hidden from the edit form, and goes wherever
 the page goes (plone.restapi, an export and an import), so an import never
 leaves a person's title to be overwritten.
+
+A folder's record can also hold a setting for its contents: `keep_ids`, so
+every translation of an item in it has the item's id (ids.py).
 """
 
 from plone.autoform import directives
@@ -20,9 +23,12 @@ import json
 
 FIELD = "machine_translation"
 
-# {"title": {"source": fingerprint, "written": fingerprint}, "description": …}
+# {"title": {"source": fingerprint, "written": fingerprint}, "description": …,
+#  "keep_ids": true}
+KEEP_IDS = "keep_ids"
 RECORD_SCHEMA = json.dumps({
     "type": "object",
+    "properties": {KEEP_IDS: {"type": "boolean"}},
     "additionalProperties": {
         "type": "object",
         "properties": {
@@ -43,7 +49,9 @@ class IMachineTranslation(model.Schema):
     machine_translation = JSONField(
         title="Machine translation",
         description=(
-            "What machine translation wrote into this page's own fields, and from what."
+            "What machine translation wrote into this page's own fields, and "
+            "from what; and whether translations of the items in it keep "
+            "their ids."
         ),
         schema=RECORD_SCHEMA,
         default={},

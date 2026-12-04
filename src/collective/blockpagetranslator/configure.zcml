@@ -27,6 +27,10 @@
       for="plone.app.multilingual.events.ITranslationRegisteredEvent"
       handler=".uids.assign_on_registration"
       />
+  <subscriber
+      for="plone.app.multilingual.events.ITranslationRegisteredEvent"
+      handler=".ids.keep_id_on_registration"
+      />
 
   <!-- The sweep's timer, in the web server only (timer.py). -->
   <subscriber
