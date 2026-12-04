@@ -103,6 +103,25 @@ language's status (machine, manual or missing; the blocks to review; whether
 machine translation has changes to make), and takes a POST
 `{"action": "take-over" | "hand-back" | "hand-back-block", "language": …, "block": …}`.
 
+## Links in a translation
+
+A translated page links to the pages' translations, not the originals, even
+to a page translated after it:
+
+- **A translation's uid is fixed** by its source's uid and its language
+  (`uids.translation_uid`). Every translation takes it when
+  plone.app.multilingual registers it, whoever makes it: machine translation,
+  or a person with Volto's or Inka's Translate. An item that existed before it
+  was linked as a translation keeps its own uid, since links to it may exist.
+- **Links are switched when a translation is written.** A stored link
+  (`resolveuid/<uid>`, in any field: a link field, rich text, a template's
+  `@id`) to a page in the default language goes to that page's translation:
+  the one it has, or, for a language machine-translated, the one translation
+  will make, by its uid. A link to anything else (a file, an item outside the
+  language folders, a page translated by people and not yet) is kept.
+- **Until the page it names is translated** (on its save, or by the sweep),
+  such a link resolves to nothing.
+
 ## Status
 
 Under development: nothing here is released yet.

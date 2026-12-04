@@ -15,7 +15,7 @@ shell, for a new language.
 
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.page_translation import in_site
-from collective.blockpagetranslator.page_translation import is_source
+from collective.blockpagetranslator.translate import is_source
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator

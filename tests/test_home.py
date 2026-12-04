@@ -4,7 +4,7 @@ language folders, which plone.app.multilingual made, not this package."""
 
 from collective.blockpagetranslator import mode
 from collective.blockpagetranslator import translate
-from collective.blockpagetranslator.page_translation import is_source
+from collective.blockpagetranslator.translate import is_source
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
