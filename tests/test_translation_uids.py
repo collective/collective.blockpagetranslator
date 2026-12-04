@@ -14,6 +14,7 @@ from plone.app.uuid.utils import uuidToObject
 from zope.interface import alsoProvides
 
 import pytest
+import translated
 import re
 import transaction
 
@@ -61,11 +62,13 @@ def linking(title: str, uid: str) -> dict:
     }
 
 
-def links(blocks: dict) -> list[str]:
+def links(translation) -> list[str]:
+    card = translated.block(translation, "card")
+    text = translated.block(translation, "text")
     return [
-        blocks["card"]["href"][0]["@id"],
-        blocks["card"]["@template"]["@id"],
-        blocks["text"]["value"][0]["children"][0]["data"]["url"],
+        card["href"][0]["@id"],
+        card["@template"]["@id"],
+        text["value"][0]["children"][0]["data"]["url"],
     ]
 
 
@@ -142,7 +145,7 @@ def test_a_link_to_a_page_not_yet_translated_points_at_its_translation(portal):
     translate.translate_item(about, Stub())
     fr_uid = translation_uid(api.content.get_uuid(contact), "fr")
     fr_about = ITranslationManager(about).get_translation("fr")
-    assert links(fr_about.blocks) == [
+    assert links(fr_about) == [
         f"../resolveuid/{fr_uid}",
         f"../resolveuid/{fr_uid}",
         f"resolveuid/{fr_uid}",
@@ -165,7 +168,7 @@ def test_a_link_to_an_existing_translation_points_at_it(multilingual_functional)
     about = page(portal, "about", linking("About", api.content.get_uuid(contact)))
     translate.translate_item(about, Stub())
     fr_about = ITranslationManager(about).get_translation("fr")
-    assert links(fr_about.blocks)[0] == f"../resolveuid/{api.content.get_uuid(old)}"
+    assert links(fr_about)[0] == f"../resolveuid/{api.content.get_uuid(old)}"
 
 
 def test_a_link_to_a_file_or_shared_item_is_kept(portal):
@@ -178,7 +181,7 @@ def test_a_link_to_a_file_or_shared_item_is_kept(portal):
         about = page(portal, f"about-{target.getId()}", linking("About", uid))
         translate.translate_item(about, Stub())
         fr_about = ITranslationManager(about).get_translation("fr")
-        assert links(fr_about.blocks)[0] == f"../resolveuid/{uid}"
+        assert links(fr_about)[0] == f"../resolveuid/{uid}"
 
 
 def test_a_rerun_after_switching_sends_nothing_and_flags_nothing(portal):
@@ -190,5 +193,4 @@ def test_a_rerun_after_switching_sends_nothing_and_flags_nothing(portal):
     translate.translate_item(about, lambda h, s, t: sent.append(h) or Stub()(h, s, t))
     fr_about = ITranslationManager(about).get_translation("fr")
     assert sent == []
-    assert translate.needs_review(fr_about) == []
-    assert fr_about.blocks["card"]["title"] == "FR About"
+    assert translated.block(fr_about, "card")["title"] == "FR About"

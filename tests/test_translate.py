@@ -1,6 +1,7 @@
 """Translating a page into its translations: what is sent, what is written,
 and what is left alone (#644's tests, against a fake translator)."""
 
+from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator import translate
 from lxml import html as lxml_html
 from plone import api
@@ -11,6 +12,7 @@ from plone.app.testing import TEST_USER_ID
 from zope.interface import alsoProvides
 
 import pytest
+import translated
 
 
 def card(title, href="/x"):
@@ -70,10 +72,20 @@ def test_blocks_and_the_page_s_title_are_translated(page):
     fake = Fake()
     translate.translate_item(page, fake)
     t = fr(page)
-    assert t.blocks_layout == {"items": ["a", "b"]}
-    assert t.blocks["a"]["title"] == "FR First"
-    assert t.blocks["b"]["value"] == [{"type": "p", "children": [{"text": "FR Words"}]}]
-    assert t.blocks["a"]["searchableText"] == '<div data-field="title">FR First</div>'
+    assert translated.layout(t) == ["a", "b"]
+    assert not {"a", "b"} & set(t.blocks)  # blocks of their own
+    assert translated.block(t, "a")["@translation"] == {
+        "fingerprint": block_html.fingerprint(page.blocks["a"]["searchableText"]),
+        "by": "machine",
+    }
+    assert translated.block(t, "a")["title"] == "FR First"
+    assert translated.block(t, "b")["value"] == [
+        {"type": "p", "children": [{"text": "FR Words"}]}
+    ]
+    assert (
+        translated.block(t, "a")["searchableText"]
+        == '<div data-field="title">FR First</div>'
+    )
     assert (t.title, t.description) == ("FR Report", "FR A summary")
 
 
@@ -82,7 +94,7 @@ def test_fields_not_in_the_text_follow_the_source(page):
     page.blocks = {**page.blocks, "a": card("First", href="/elsewhere")}
     fake = Fake()
     translate.translate_item(page, fake)
-    assert fr(page).blocks["a"]["href"] == "/elsewhere"
+    assert translated.block(fr(page), "a")["href"] == "/elsewhere"
     assert fake.sent == []  # its text didn't change
 
 
@@ -92,28 +104,68 @@ def test_a_rerun_after_one_edit_sends_only_that_block(page):
     fake = Fake()
     translate.translate_item(page, fake)
     assert fake.sent == [[page.blocks["b"]["searchableText"]]]
-    assert fr(page).blocks["a"]["title"] == "FR First"
-    assert fr(page).blocks["b"]["value"][0]["children"][0]["text"] == "FR New words"
+    assert translated.block(fr(page), "a")["title"] == "FR First"
+    assert (
+        translated.block(fr(page), "b")["value"][0]["children"][0]["text"]
+        == "FR New words"
+    )
 
 
-def test_a_block_corrected_by_hand_survives_and_is_flagged(page):
+def test_a_block_a_person_rewrote_is_theirs(page):
     translate.translate_item(page, Fake())
     t = fr(page)
-    # As the editor's save writes it: the field and its searchableText.
+    # As the editor's save writes it: the field, its searchableText, and the
+    # record Inka makes a person's.
+    own_id = next(i for i, b in t.blocks.items() if b["@canonical"] == "a")
+    mine = translated.block(t, "a")
     t.blocks = {
         **t.blocks,
-        "a": {
-            **t.blocks["a"],
+        own_id: {
+            **mine,
             "title": "Premier",
             "searchableText": '<div data-field="title">Premier</div>',
+            "@translation": {**mine["@translation"], "by": "manual"},
         },
     }
     page.blocks = {**page.blocks, "a": card("First, changed")}
     fake = Fake()
     translate.translate_item(page, fake)
-    assert fr(page).blocks["a"]["title"] == "Premier"
+    assert translated.block(fr(page), "a")["title"] == "Premier"
     assert fake.sent == []
-    assert translate.needs_review(fr(page)) == ["a"]
+
+
+def test_a_block_with_text_and_no_record_is_a_person_s(page):
+    # Copied by a person, or written before records: never written over.
+    translate.translate_item(page, Fake())
+    t = fr(page)
+    own_id = next(i for i, b in t.blocks.items() if b["@canonical"] == "a")
+    t.blocks = {
+        **t.blocks,
+        own_id: {k: v for k, v in t.blocks[own_id].items() if k != "@translation"},
+    }
+    page.blocks = {**page.blocks, "a": card("First, changed")}
+    fake = Fake()
+    translate.translate_item(page, fake)
+    assert translated.block(fr(page), "a")["title"] == "FR First"
+    assert fake.sent == []
+
+
+def test_a_title_a_person_rewrote_is_theirs(page):
+    translate.translate_item(page, Fake())
+    fr(page).title = "Rapport"
+    page.title = "Report, changed"
+    translate.translate_item(page, Fake())
+    assert fr(page).title == "Rapport"
+    assert fr(page).description == "FR A summary"
+
+
+def test_a_changed_title_is_translated_again(page):
+    translate.translate_item(page, Fake())
+    page.title = "Report, changed"
+    fake = Fake()
+    translate.translate_item(page, fake)
+    assert fr(page).title == "FR Report, changed"
+    assert fake.sent == [['<div data-field="title">Report, changed</div>']]
 
 
 def test_a_result_for_a_source_changed_meanwhile_is_refused(page):
@@ -124,7 +176,7 @@ def test_a_result_for_a_source_changed_meanwhile_is_refused(page):
     page.blocks = {**page.blocks, "a": card("Changed while it ran")}
     report = translate.apply(page, "fr", planned, results)
     assert report["refused"] == ["a"]
-    assert fr(page).blocks["a"]["title"] == "FR First"
+    assert translated.block(fr(page), "a")["title"] == "FR First"
 
 
 def test_a_container_s_blocks_are_translated(page):
@@ -139,9 +191,13 @@ def test_a_container_s_blocks_are_translated(page):
     }
     page.blocks_layout = {"items": ["s"]}
     translate.translate_item(page, Fake())
-    s = fr(page).blocks["s"]
+    s = translated.block(fr(page), "s")
     assert s["heading"] == "FR Heading"
-    assert s["blocks"]["c"]["title"] == "FR Inner"
+    assert translated.block(fr(page), "c")["title"] == "FR Inner"
+    # The child has an id of its own, and the container's layout names it.
+    (child_id,) = s["blocks"]
+    assert child_id != "c"
+    assert s["blocks_layout"] == {"items": [child_id]}
 
 
 def test_a_block_removed_from_the_source_goes(page):
@@ -149,15 +205,19 @@ def test_a_block_removed_from_the_source_goes(page):
     page.blocks = {"a": page.blocks["a"]}
     page.blocks_layout = {"items": ["a"]}
     translate.translate_item(page, Fake())
-    assert list(fr(page).blocks) == ["a"]
-    assert fr(page).blocks_layout == {"items": ["a"]}
+    assert [b["@canonical"] for b in fr(page).blocks.values()] == ["a"]
+    assert translated.layout(fr(page)) == ["a"]
 
 
 def test_a_block_with_no_text_is_copied(page):
     page.blocks = {**page.blocks, "img": {"@type": "image", "url": "/pic"}}
     page.blocks_layout = {"items": ["a", "b", "img"]}
     translate.translate_item(page, Fake())
-    assert fr(page).blocks["img"] == {"@type": "image", "url": "/pic"}
+    assert translated.block(fr(page), "img") == {
+        "@type": "image",
+        "url": "/pic",
+        "@canonical": "img",
+    }
 
 
 def test_a_block_whose_search_text_is_plain_is_copied_not_sent(page):
@@ -171,4 +231,4 @@ def test_a_block_whose_search_text_is_plain_is_copied_not_sent(page):
     fake = Fake()
     translate.translate_item(page, fake)
     assert "Plain" not in fake.sent[0]
-    assert fr(page).blocks["p"] == page.blocks["p"]
+    assert translated.block(fr(page), "p") == {**page.blocks["p"], "@canonical": "p"}

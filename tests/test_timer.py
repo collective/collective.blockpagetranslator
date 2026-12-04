@@ -15,6 +15,7 @@ from zope.interface import alsoProvides
 import threading
 import time
 import transaction
+import translated
 
 
 def card(title):
@@ -59,6 +60,6 @@ def test_the_timer_sweeps_every_site(multilingual_functional, monkeypatch):
             time.sleep(0.2)
         transaction.begin()
         fr = ITranslationManager(portal["en"]["imported"]).get_translation("fr")
-        assert fr.blocks["a"]["title"] == "[fr] Imported"
+        assert translated.block(fr, "a")["title"] == "[fr] Imported"
     finally:
         running.stop()

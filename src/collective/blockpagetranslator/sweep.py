@@ -77,11 +77,7 @@ def stale_pages(site) -> list[tuple[str, str]]:
         for language in languages:
             if not translate.has_translation(page, language):
                 break
-            translation = translate.translation_of(page, language)
-            if (
-                translate.mode(translation) == translate.MACHINE
-                and translate.plan(page, language).texts
-            ):
+            if translate.plan(page, language).texts:
                 break
         else:
             continue

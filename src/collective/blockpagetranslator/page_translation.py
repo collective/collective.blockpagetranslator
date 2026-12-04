@@ -121,7 +121,7 @@ def _page(uid: str):
 
 def _read(site_path: str, uid: str):
     """The site's translator, the page's language, and what each machine
-    language whose translation isn't manual needs."""
+    language needs (a person's blocks and fields are never planned)."""
 
     def read(site):
         translate_text = translator()
@@ -134,12 +134,6 @@ def _read(site_path: str, uid: str):
             if language == source:
                 continue
             exists = translate.has_translation(page, language)
-            if (
-                exists
-                and translate.mode(translate.translation_of(page, language))
-                != translate.MACHINE
-            ):
-                continue  # a person's: never written
             plan = translate.plan(page, language)
             if plan.texts or not exists:
                 planned[language] = plan

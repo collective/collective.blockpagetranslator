@@ -21,11 +21,22 @@ this translates whole pages, and keeps them translated.
   block's `searchableText` through an HTML-to-text transform itself, this
   package does, before the value reaches any index (the catalog or an external
   one such as Elasticsearch).
-- **A fingerprint per block** (a hash of its source HTML) says what changed
-  since a translation was made. A result is written only if the source still
-  has that fingerprint, so a job never overwrites an edit made while it ran.
-  A block corrected by hand on a translation is marked for review rather than
-  overwritten.
+- **Each translated block records where it came from,** as Inka's Translate
+  records it: `@canonical`, the id of the source block (a translated block
+  has an id of its own), and `@translation`: `{fingerprint, by}`. The
+  fingerprint is that of the source block's search text when its translation
+  was written, the same value Inka computes; `by` is `"machine"` for this
+  package and `"manual"` for a person (Inka makes a block manual when an
+  editor changes its words). A changed source block is sent again; a manual
+  one never is. A result is written only if the source still has the
+  fingerprint it was sent with, so a job never overwrites an edit made while
+  it ran.
+- **The page's own title and description** are translated with its blocks.
+  Their record is a hidden field of the translation (`machine_translation`,
+  the `collective.blockpagetranslator.machine_translation` behavior, which the
+  profile adds to every type with blocks): what each was translated from, and
+  what was written. One whose text is no longer what was written is a
+  person's, and left alone.
 - **Translation is never inside the editor's save.** After a save commits,
   the page is translated in the same request, every language at once, and the
   results written in one short transaction of their own; what isn't done in
@@ -88,39 +99,15 @@ side). See `dev/check.py`.
 
 ## Machine and manual translations
 
-Translation starts from a page in the site's default language. A translation
-it makes is marked machine, and only machine translations are written to:
+Translation starts from a page in the site's default language. Who wrote a
+translation's words is recorded per block (`@translation.by`) and per page
+field (the hidden record): machine translation writes only what is its own.
 
-- a translation a person made is manual, and never written to;
-- an editor can take a machine translation over (it becomes manual), and hand
-  it back (every block is translated afresh), or hand back one block they
-  corrected;
-- a block an editor corrected in a machine translation is kept, and flagged
-  for review.
-
-`@machine-translation` on any page of a translation group answers each
-language's status (machine, manual or missing; the blocks to review; whether
-machine translation has changes to make), and takes a POST
-`{"action": "take-over" | "hand-back" | "hand-back-block", "language": …, "block": …}`.
-
-## Links in a translation
-
-A translated page links to the pages' translations, not the originals, even
-to a page translated after it:
-
-- **A translation's uid is fixed** by its source's uid and its language
-  (`uids.translation_uid`). Every translation takes it when
-  plone.app.multilingual registers it, whoever makes it: machine translation,
-  or a person with Volto's or Inka's Translate. An item that existed before it
-  was linked as a translation keeps its own uid, since links to it may exist.
-- **Links are switched when a translation is written.** A stored link
-  (`resolveuid/<uid>`, in any field: a link field, rich text, a template's
-  `@id`) to a page in the default language goes to that page's translation:
-  the one it has, or, for a language machine-translated, the one translation
-  will make, by its uid. A link to anything else (a file, an item outside the
-  language folders, a page translated by people and not yet) is kept.
-- **Until the page it names is translated** (on its save, or by the sweep),
-  such a link resolves to nothing.
+- A block or field a person wrote is never written over, whoever made the
+  page. A block with words and no record is a person's too.
+- A frontend can tell visitors a page is machine translated: any block with
+  `@translation.by` set to `"machine"` (Inka's frontend guide, "A translated
+  block's record").
 
 ## Status
 
