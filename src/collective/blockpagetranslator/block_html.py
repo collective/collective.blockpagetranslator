@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from lxml import html as lxml_html
 from typing import Any
 
-import hashlib
 import re
 
 
@@ -47,8 +46,17 @@ class Piece:
 
 
 def fingerprint(html: str) -> str:
-    """What a translation was made from: a hash of the source's HTML."""
-    return hashlib.sha256(html.encode("utf-8")).hexdigest()
+    """What a translation was made from: a hash of the source's search text,
+    as Inka computes it for the blocks it translates (sourceFingerprint, in
+    @volto-hydra/helpers), so both record the same value: two 32-bit FNV-style
+    hashes over the text's UTF-16 code units, 16 hex characters."""
+    data = html.encode("utf-16-le")
+    a, b = 0x811C9DC5, 0x01000193
+    for i in range(0, len(data), 2):
+        code = data[i] | (data[i + 1] << 8)
+        a = ((a ^ code) * 0x01000193) & 0xFFFFFFFF
+        b = ((b ^ code) * 0x811C9DC5) & 0xFFFFFFFF
+    return f"{a:08x}{b:08x}"
 
 
 def _path(pointer: str) -> list[str]:

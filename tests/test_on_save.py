@@ -19,6 +19,7 @@ from zope.interface import alsoProvides
 from zope.lifecycleevent import ObjectModifiedEvent
 
 import pytest
+import translated
 import threading
 import time
 import transaction
@@ -91,7 +92,7 @@ def test_a_save_is_translated_once_it_commits(site, monkeypatch):
     use(monkeypatch, Recorder())
     save_english(site)
     fr = translation(site, "fr")
-    assert fr.blocks["a"]["title"] == "[fr] First"
+    assert translated.block(fr, "a")["title"] == "[fr] First"
     assert fr.title == "[fr] Report"
 
 
@@ -115,7 +116,7 @@ def test_every_language_is_translated_at_once(site, monkeypatch):
     # Overlapping, not one after the other.
     (_, s1, e1, _), (_, s2, e2, _) = recorder.calls
     assert s1 < e2 and s2 < e1
-    assert translation(site, "de").blocks["a"]["title"] == "[de] First"
+    assert translated.block(translation(site, "de"), "a")["title"] == "[de] First"
 
 
 def test_a_failing_translator_never_fails_the_save(site, monkeypatch):

@@ -15,6 +15,7 @@ from plone.app.testing import TEST_USER_ID
 from zope.interface import alsoProvides
 
 import pytest
+import translated
 import time
 import transaction
 
@@ -53,7 +54,7 @@ def path(portal):
     return "/".join(portal.getPhysicalPath())
 
 
-def translated(portal):
+def translated_count(portal):
     transaction.begin()  # see what the sweep committed
     return sum(
         1
@@ -66,10 +67,10 @@ def test_a_batch_translates_what_is_stale_and_says_what_is_left(site):
     outcome = sweep.batch(path(site), seconds=10)
     assert len(outcome["translated"]) == 5
     assert outcome["remaining"] == []
-    assert translated(site) == 5
+    assert translated_count(site) == 5
     transaction.begin()
     fr = ITranslationManager(site["en"]["page-0"]).get_translation("fr")
-    assert fr.blocks["a"]["title"] == "[fr] Card 0"
+    assert translated.block(fr, "a")["title"] == "[fr] Card 0"
 
 
 def test_a_second_batch_has_nothing_to_do(site):
@@ -88,7 +89,7 @@ def test_a_batch_stops_at_its_time_and_the_sweep_goes_on(site, monkeypatch):
     assert len(first["remaining"]) == 5 - len(first["translated"])
     outcome = sweep.sweep(path(site), batch_seconds=0.5)
     assert outcome["remaining"] == []
-    assert translated(site) == 5
+    assert translated_count(site) == 5
 
 
 def test_one_sweep_at_a_time(site):
@@ -96,14 +97,14 @@ def test_one_sweep_at_a_time(site):
     transaction.commit()
     assert sweep.batch(path(site), seconds=10) == {"busy": True}
     assert sweep.sweep(path(site)) == {"busy": True, "translated": []}
-    assert translated(site) == 0
+    assert translated_count(site) == 0
 
 
 def test_an_abandoned_claim_is_taken_over(site):
     sweep.claim(site, now=time.time() - sweep.CLAIM_SECONDS - 1)
     transaction.commit()
     assert sweep.batch(path(site), seconds=10)["remaining"] == []
-    assert translated(site) == 5
+    assert translated_count(site) == 5
 
 
 def test_pages_that_cannot_be_translated_stop_the_sweep_and_are_logged(
@@ -117,7 +118,7 @@ def test_pages_that_cannot_be_translated_stop_the_sweep_and_are_logged(
     assert outcome["translated"] == []
     assert len(outcome["remaining"]) == 5
     assert "could not be translated" in caplog.text
-    assert translated(site) == 0
+    assert translated_count(site) == 0
 
 
 def test_a_page_just_saved_is_left_to_its_save(site, monkeypatch):
@@ -160,4 +161,4 @@ def test_a_page_whose_write_meets_a_conflict_waits_for_the_next_round(
     assert "could not be translated" not in caplog.text
     assert "next round" in caplog.text
     assert sweep.sweep(path(site), batch_seconds=10)["remaining"] == []
-    assert translated(site) == 5
+    assert translated_count(site) == 5

@@ -200,6 +200,15 @@ def test_a_path_the_block_does_not_have_fails_loudly():
         block_html.write_back({"@type": "card"}, '<div data-field="nope/title">x</div>')
 
 
+def test_the_fingerprint_is_inka_s():
+    # Inka records the same fingerprint on a block it translates
+    # (sourceFingerprint, its test vector): a hash of the search text over its
+    # UTF-16 code units, so an em dash is one and an emoji two.
+    assert block_html.fingerprint("Design — We design in English. 👋") == (
+        "5646dfa26d09d690"
+    )
+
+
 def test_the_fingerprint_is_the_html_s():
     assert block_html.fingerprint(SOURCE_HTML) == block_html.fingerprint(SOURCE_HTML)
     assert block_html.fingerprint(SOURCE_HTML) != block_html.fingerprint(
