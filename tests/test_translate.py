@@ -238,7 +238,10 @@ def test_a_block_copied_without_words_is_translated_once_it_has_them(page):
     # A block with no search text is copied as it is (a template's, before its
     # own blocks had search text). With no words, it is no one's yet: once its
     # source has words, they are translated.
-    page.blocks = {**page.blocks, "a": {k: v for k, v in card("First").items() if k != "searchableText"}}
+    page.blocks = {
+        **page.blocks,
+        "a": {k: v for k, v in card("First").items() if k != "searchableText"},
+    }
     translate.translate_item(page, Fake())
     assert translated.block(fr(page), "a")["title"] == "First"
     assert "@translation" not in translated.block(fr(page), "a")
