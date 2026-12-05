@@ -215,6 +215,13 @@ def _machine(block: dict | None) -> bool:
     return ((block or {}).get("@translation") or {}).get("by") == MACHINE
 
 
+def _a_person_s(block: dict) -> bool:
+    """Whether a translation's block is a person's: words not recorded as
+    machine translation's. A block with no words (copied as it was, its
+    source having none) is no one's yet."""
+    return not _machine(block) and bool(_source_html(block))
+
+
 def _record(translation) -> dict:
     """The translation's record of its own fields (behaviors.py)."""
     return dict(getattr(translation, FIELD, None) or {})
@@ -288,9 +295,9 @@ def plan(source, language: str) -> Plan:
         fingerprint = block_html.fingerprint(html)
         if block_id in translated:
             target = translated[block_id][1]
-            if not _machine(target):
-                continue  # a person's
-            if target["@translation"].get("fingerprint") == fingerprint:
+            if _a_person_s(target):
+                continue
+            if (target.get("@translation") or {}).get("fingerprint") == fingerprint:
                 continue
         planned.texts.append((block_id, html))
         planned.fingerprints[block_id] = fingerprint
@@ -319,8 +326,8 @@ class _Builder:
         own_id, target = self.translated.get(source_id, (str(uuid.uuid4()), None))
         html = _source_html(source)
         record = (target or {}).get("@translation") or {}
-        if html and target is not None and not _machine(target):
-            out = deepcopy(target)  # a person's
+        if html and target is not None and _a_person_s(target):
+            out = deepcopy(target)
         elif html and source_id in self.results:
             translated = self.results[source_id]
             out = {

@@ -111,7 +111,9 @@ translation's words is recorded per block (`@translation.by`) and per page
 field (the hidden record): machine translation writes only what is its own.
 
 - A block or field a person wrote is never written over, whoever made the
-  page. A block with words and no record is a person's too.
+  page. A block with words and no record is a person's too. A block with
+  no words, copied as it was because its source had none, is no one's yet:
+  once its source has words, they are translated.
 - A frontend can tell visitors a page is machine translated: any block with
   `@translation.by` set to `"machine"` (Inka's frontend guide, "A translated
   block's record").
