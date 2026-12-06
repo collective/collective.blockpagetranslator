@@ -491,15 +491,30 @@ def built(
 
 
 def expected_place(source, language: str, create: bool):
-    """Where `source`'s translation belongs: (the translation of its folder,
-    the id it takes there: the source's in a folder that keeps ids, else
-    None). The folder's translation is None when it has none and `create`
-    is false. A language folder's translation is where it is."""
+    """Where `source`'s translation belongs: (the translation of the nearest
+    folder above it that has one, the id it takes there: the source's in a
+    folder that keeps ids, else None), as plone.app.multilingual places a
+    translation. A folder that is a translation source (is_source) has one
+    made when `create`; else it is None. A folder that is no source (a folder
+    of files) is passed over: it has no translation. A language folder's
+    translation is where it is."""
     if ILanguageRootFolder.providedBy(source):
         return None, None
+    kept_id = source.getId() if keeps_ids(source) else None
     folder = aq_parent(aq_inner(source))
-    parent = _translation(folder, language, create=create)
-    return parent, source.getId() if keeps_ids(source) else None
+    while True:
+        if ITranslatable.providedBy(folder) and has_translation(folder, language):
+            return translation_of(folder, language), kept_id
+        if is_source(folder):
+            if not create:
+                return None, kept_id
+            return _translation(folder, language, create=True), kept_id
+        if ILanguageRootFolder.providedBy(folder):
+            raise LookupError(
+                f"{'/'.join(folder.getPhysicalPath())}: a language folder with "
+                f"no translation into {language}"
+            )
+        folder = aq_parent(aq_inner(folder))
 
 
 def misplaced(source, translation, language: str) -> bool:

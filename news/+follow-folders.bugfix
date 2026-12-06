@@ -1,0 +1,1 @@
+A page in a folder with no translation (a folder of files) keeps its translation in the nearest folder that has one, as plone.app.multilingual made it, instead of failing to create the folder's translation. The language independent folder is never taken for an orphan.

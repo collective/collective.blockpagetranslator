@@ -17,6 +17,7 @@ from Acquisition import aq_base
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.settings import machine_languages
 from plone import api
+from plone.app.multilingual.interfaces import ILanguageIndependentFolder
 from plone.app.multilingual.interfaces import ILanguageRootFolder
 from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
@@ -103,7 +104,13 @@ def remove_orphans(site) -> dict[str, list[str]]:
         )
         for brain in brains:
             obj = brain._unrestrictedGetObject()
-            if ILanguageRootFolder.providedBy(obj) or not ITranslatable.providedBy(obj):
+            # The language folders and the folder each shares its files in
+            # (plone.app.multilingual's) are no translations.
+            if (
+                ILanguageRootFolder.providedBy(obj)
+                or ILanguageIndependentFolder.providedBy(obj)
+                or not ITranslatable.providedBy(obj)
+            ):
                 continue
             if ITranslationManager(obj).has_translation(default):
                 continue
