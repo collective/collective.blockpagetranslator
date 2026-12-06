@@ -216,3 +216,36 @@ def test_a_translation_with_a_block_a_person_added_is_not_rebuilt(page):
     page.blocks_layout = {"items": ["b", "a"]}
     assert not follow.out_of_date(page, "fr")
     assert "mine" in fr(page).blocks
+
+
+def test_a_page_in_a_folder_with_no_translation_stays_where_it_was_made(portal):
+    # A folder of files is no translation source: plone.app.multilingual
+    # makes its pages' translations in the nearest folder that has one.
+    from plone.dexterity.utils import createContentInContainer
+
+    # As an import makes it: the site's type rules would refuse it here.
+    folder = createContentInContainer(
+        portal["en"], "Folder", checkConstraints=False, id="files", title="Files"
+    )
+    page = make(folder, "inside", a=card("Inside"))
+    translate.translate_item(page, stub)
+    assert fr(page).__parent__ == portal["fr"]
+    assert not follow.out_of_date(page, "fr")
+    translate.translate_item(page, stub)
+    assert translate.translation_of(folder, "fr") is None
+
+
+def test_the_shared_folder_is_never_an_orphan(portal):
+    # plone.app.multilingual's language independent folder in each language
+    # folder: alone in its group, whatever blocks it carries.
+    from plone.app.multilingual.interfaces import ILanguageIndependentFolder
+
+    (shared,) = [
+        obj
+        for obj in portal["fr"].objectValues()
+        if ILanguageIndependentFolder.providedBy(obj)
+    ]
+    shared.blocks = {"x": {**card("Copied"), "@canonical": "y"}}
+    shared.blocks_layout = {"items": ["x"]}
+    shared.reindexObject()
+    assert follow.remove_orphans(portal) == {"deleted": [], "kept": []}
