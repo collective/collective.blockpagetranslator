@@ -1,0 +1,1 @@
+A sweep batch's time starts once it has found the stale pages: on a big site finding them took longer than a batch, so no batch translated anything and the sweep stopped with pages left. @djay

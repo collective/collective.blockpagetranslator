@@ -92,6 +92,24 @@ def test_a_batch_stops_at_its_time_and_the_sweep_goes_on(site, monkeypatch):
     assert translated_count(site) == 5
 
 
+def test_a_batch_has_its_time_for_translating_however_long_finding_takes(
+    site, monkeypatch
+):
+    # Finding what is stale reads every source page: on a big site it can
+    # take longer than a batch. Its time starts after, or no batch ever
+    # translates anything, and the sweep stops with pages left.
+    real = sweep.stale_pages
+
+    def slow(site):
+        time.sleep(0.6)
+        return real(site)
+
+    monkeypatch.setattr(sweep, "stale_pages", slow)
+    outcome = sweep.sweep(path(site), batch_seconds=0.5)
+    assert outcome["remaining"] == []
+    assert translated_count(site) == 5
+
+
 def test_one_sweep_at_a_time(site):
     sweep.claim(site, now=time.time())
     transaction.commit()

@@ -1,8 +1,9 @@
 """The sweep: what a save didn't translate in time, what was imported without
 a save, and a new language.
 
-A batch translates stale pages, one at a time, for about BATCH_SECONDS, each
-page in short transactions of its own (page_translation). One batch at a time
+A batch finds the stale pages, then translates them, one at a time, for
+about BATCH_SECONDS, each page in short transactions of its own
+(page_translation). One batch at a time
 per site: a claim on the site, in the database, so the web servers' timers
 (timer.py) never translate side by side; a claim older than CLAIM_SECONDS was
 abandoned (a crash, a restart) and is taken over.
@@ -96,9 +97,12 @@ def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
     started = time.time()
     logger.info("sweep batch on %s: started at %.3f", site_path, started)
     try:
+        # Finding them reads every source page, which can take longer than
+        # a batch: its time is for translating, and starts after.
+        stale = in_site(site_path, stale_pages, commit=False)
         deadline = time.monotonic() + seconds
         translated, conflicted = [], []
-        for path, uid in in_site(site_path, stale_pages, commit=False):
+        for path, uid in stale:
             if time.monotonic() >= deadline:
                 break
             try:
