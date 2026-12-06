@@ -19,11 +19,19 @@ So:
 - **A person's block is never written.** A block that is "manual", or a block
   with text and no record, is a person's.
 - **The translation follows the source's structure,** its layout and its
-  blocks, at any depth (`blocks` and `data.blocks`, as plone.restapi's indexer
-  visits them). A machine block is the source block with its translation
-  written over it, so a field the HTML doesn't hold (a link's address, an
-  image) follows the source. A block with no text is copied; a block the
-  source no longer has goes.
+  blocks, at any depth. A machine block is the source block with its
+  translation written over it, so a field the HTML doesn't hold (a link's
+  address, an image) follows the source. A block with no text is copied; a
+  block the source no longer has goes.
+- **Every block and object-list item has an id of its own, at any depth,**
+  as Inka's Translate gives them (cloneBlocksForTranslation), each with
+  `@canonical` naming its source. A block plone.restapi's indexer visits (in
+  `blocks` and `data.blocks`) is found again by its `@canonical`; everything
+  else in a block (a region in another object, an object list's items) is
+  found by the block's search text, which names each container whose items
+  have ids (block_html.guide): there is no schema here. Its ids are a fixed
+  function of the translation, the block and where they are, so they stay
+  the same each time the block is written.
 - **A result is written only for the source it was made from.** `plan` reads
   what to send, `apply` writes the results; a block whose source changed in
   between is refused, so a long job never writes over an edit made meanwhile.
@@ -68,6 +76,10 @@ MANUAL = "manual"
 # id never starts with "@").
 PAGE_FIELDS = ("title", "description")
 PAGE_KEY = "@page/"
+
+# Fixed for good: changing it changes the ids of every translation's nested
+# blocks and items (_Builder.mint).
+NAMESPACE = uuid.UUID("5d0a8c3e-2f4b-5e6a-9c1d-7b8e9f0a1b2c")
 
 # What a translator is: the HTML of each block, the source language and the
 # target language, to the translated HTML of each, in the same order.
@@ -299,7 +311,7 @@ def plan(source, language: str) -> Plan:
                 continue
             if (target.get("@translation") or {}).get("fingerprint") == fingerprint:
                 continue
-        planned.texts.append((block_id, html))
+        planned.texts.append((block_id, block_html.fields_html(html)))
         planned.fingerprints[block_id] = fingerprint
     return planned
 
@@ -308,10 +320,13 @@ class _Builder:
     """The translation's blocks, from the source's, the translation's own and
     the new results."""
 
-    def __init__(self, translated: dict, results: dict[str, str], current: dict):
+    def __init__(
+        self, translated: dict, results: dict[str, str], current: dict, uid: str
+    ):
         self.translated = translated  # source id -> (own id, block)
         self.results = results  # source id -> translated HTML
         self.current = current  # source id -> its fingerprint now
+        self.uid = uid  # the translation's
 
     def blocks(self, source_blocks: dict) -> tuple[dict, dict[str, str]]:
         """The translated blocks, and each source id's id in the translation."""
@@ -326,8 +341,12 @@ class _Builder:
         own_id, target = self.translated.get(source_id, (str(uuid.uuid4()), None))
         html = _source_html(source)
         record = (target or {}).get("@translation") or {}
+        # From the source: its containers' items take ids of their own. A
+        # block kept from the translation has its own already.
+        from_source = True
         if html and target is not None and _a_person_s(target):
             out = deepcopy(target)
+            from_source = False
         elif html and source_id in self.results:
             translated = self.results[source_id]
             out = {
@@ -348,12 +367,17 @@ class _Builder:
             }
         elif html and target is not None:
             out = deepcopy(target)  # not translated again yet: the last stays
+            from_source = False
         else:
             out = deepcopy(source)  # no text, or no translation yet
             out.pop("@translation", None)
         out["@canonical"] = source_id
         if "block" in source:
             out["block"] = own_id
+        if from_source:
+            self.rekey(
+                out, source_id, block_html.guide(source.get("searchableText") or "")
+            )
         for path, holder in _containers(source):
             nested, ids = self.blocks(holder["blocks"])
             out_holder = out
@@ -363,14 +387,72 @@ class _Builder:
             out_holder["blocks_layout"] = _layout(holder.get("blocks_layout"), ids)
         return own_id, out
 
+    def mint(self, source_id: str, where: str, old: str) -> str:
+        """The id in this translation of the item `old` of the container at
+        `where` in the source block `source_id`."""
+        return str(uuid.uuid5(NAMESPACE, f"{self.uid}/{source_id}/{where}/{old}"))
+
+    def rekey(self, out: dict, source_id: str, guide: list) -> None:
+        """Give the items of each container `guide` names in `out` (a copy
+        of the source block `source_id`) ids of their own, deepest first, so
+        each path is read before a container above it changes its keys. The
+        regions plone.restapi visits are built block by block (`blocks`)."""
+        # The objects holding the regions the indexer visits: the block, its data.
+        visited = [path[:-1] for path, _ in _containers(out)]
+        for container in sorted(guide, key=lambda c: len(c.path), reverse=True):
+            if container.kind == "regions" and container.path in visited:
+                continue
+            node = _at(out, container.path)
+            where = "/".join(container.path)
+            if container.kind == "list":
+                ids = [item[container.id_field] for item in node]
+                _unique(ids, f"{source_id}: {where}")
+                for item in node:
+                    old = item[container.id_field]
+                    item[container.id_field] = self.mint(source_id, where, old)
+                    item["@canonical"] = old
+                continue
+            blocks = node["blocks"]
+            ids = {}
+            for region in (node.get("blocks_layout") or {}).values():
+                for old in region if isinstance(region, list) else []:
+                    if old in blocks and old not in ids:
+                        ids[old] = self.mint(source_id, where, old)
+            node["blocks"] = {
+                ids[old]: _canonical(blocks[old], old, ids[old]) for old in ids
+            }
+            node["blocks_layout"] = _layout(node.get("blocks_layout"), ids)
+
+
+def _at(node, path: list[str]):
+    for part in path:
+        node = node[int(part)] if isinstance(node, list) else node[part]
+    return node
+
+
+def _unique(ids: list, where: str) -> None:
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"{where}: an id names two items: {ids!r}")
+
+
+def _canonical(block: dict, old: str, new: str) -> dict:
+    """A block in a region under its new id, recording its source's."""
+    out = {**block, "@canonical": old}
+    if "block" in block:
+        out["block"] = new
+    return out
+
 
 def _layout(layout, ids: dict[str, str]):
-    """A layout with the translation's ids for the source's."""
+    """A layout with the translation's ids for the source's, in every list
+    (a region of any name), a block the translation doesn't have left out."""
     if not isinstance(layout, dict):
         return deepcopy(layout)
     return {
-        **deepcopy(layout),
-        "items": [ids[item] for item in layout.get("items") or [] if item in ids],
+        region: [ids[item] for item in items if item in ids]
+        if isinstance(items, list)
+        else deepcopy(items)
+        for region, items in layout.items()
     }
 
 
@@ -401,7 +483,9 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
             f"{translation.portal_type} has no machine translation record "
             "(behavior collective.blockpagetranslator.machine_translation)"
         )
-    builder = _Builder(_by_canonical(translation), accepted, current)
+    builder = _Builder(
+        _by_canonical(translation), accepted, current, IUUID(translation)
+    )
     blocks, ids = builder.blocks(source.blocks or {})
     links = _Links(language)
     translation.blocks = links.switch(blocks)

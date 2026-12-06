@@ -31,6 +31,15 @@ this translates whole pages, and keeps them translated.
   one never is. A result is written only if the source still has the
   fingerprint it was sent with, so a job never overwrites an edit made while
   it ran.
+- **Every block and item has an id of its own, at every depth,** as Inka's
+  Translate gives them: a block in any region (every list in a
+  `blocks_layout`, whatever its name) and every item of an object list, each
+  with `@canonical` naming its source. With no schema, the containers that
+  plone.restapi's indexer doesn't visit (a region in another object, an
+  object list) are found from the guide to a block's ids in its search text:
+  an empty element naming each one (`data-regions`, and `data-list` with
+  `data-id-field`), which Inka writes whether the block has words or not. It
+  is never sent to a translator.
 - **The page's own title and description** are translated with its blocks.
   Their record is a hidden field of the translation (`machine_translation`,
   the `collective.blockpagetranslator.machine_translation` behavior, which the

@@ -14,7 +14,10 @@ frontend guide, "Search text as HTML, for translation"):
   What an element holds besides its words (a link's address) is not in the
   HTML: it is taken from the slate being written into;
 - `data-format="reference"` is a picked item's title, the item's own: it is
-  never written back.
+  never written back;
+- an empty element that names a container is a guide to the block's ids
+  (`guide`): it has no words, is never sent to a translator, and is not a
+  field.
 
 So writing back needs no block schema: the paths and positions say where each
 piece goes.
@@ -60,16 +63,80 @@ def fingerprint(html: str) -> str:
 
 
 def _path(pointer: str) -> list[str]:
+    if pointer == "":
+        return []
     return [part.replace("~1", "/").replace("~0", "~") for part in pointer.split("/")]
 
 
-def pieces(html: str) -> list[Piece]:
-    """Each field in `html`, with its path and format."""
+@dataclass
+class Container:
+    """A container in a block whose items have ids, at `path` in the block:
+    `regions`, an object holding `blocks`, every list in its `blocks_layout`
+    naming keys of them; or `list`, an object list, its items keyed by
+    `id_field`."""
+
+    kind: str  # "regions" or "list"
+    path: list[str]
+    id_field: str | None = None
+
+
+def _guide_entry(element) -> Container | None:
+    if element.get("data-regions") is not None:
+        return Container("regions", _path(element.get("data-regions")))
+    if element.get("data-list") is not None:
+        id_field = element.get("data-id-field")
+        if not id_field:
+            raise ValueError(
+                f"an object list with no data-id-field: {lxml_html.tostring(element)!r}"
+            )
+        return Container("list", _path(element.get("data-list")), id_field)
+    return None
+
+
+def _elements(html: str) -> list:
+    if not html.strip():
+        return []
     found = []
     for element in lxml_html.fragments_fromstring(html):
         if isinstance(element, str):
             if element.strip():
                 raise ValueError(f"text outside any field: {element!r}")
+            continue
+        found.append(element)
+    return found
+
+
+_GUIDE_ELEMENT = re.compile(r"<[a-zA-Z][^>]*\sdata-(?:regions|list)=")
+
+
+def guide(html: str) -> list[Container]:
+    """The containers `html` names: Inka's guide to a block's ids, in a
+    block's search text whether it has words or not. Search text written as
+    plain words names none."""
+    if not (marked(html) or _GUIDE_ELEMENT.search(html)):
+        return []
+    return [c for el in _elements(html) if (c := _guide_entry(el)) is not None]
+
+
+_GUIDE = re.compile(
+    r'<div data-(?:regions|list)="[^"]*"(?: data-id-field="[^"]*")?></div>'
+)
+
+
+def fields_html(html: str) -> str:
+    """`html` without its guide, its fields as they were written: what a
+    translator is sent."""
+    out = _GUIDE.sub("", html)
+    if guide(out):
+        raise ValueError(f"a guide element not written as Inka writes one: {html!r}")
+    return out
+
+
+def pieces(html: str) -> list[Piece]:
+    """Each field in `html`, with its path and format."""
+    found = []
+    for element in _elements(html):
+        if _guide_entry(element) is not None:
             continue
         pointer = element.get("data-field")
         if pointer is None:

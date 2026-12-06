@@ -214,3 +214,46 @@ def test_the_fingerprint_is_the_html_s():
     assert block_html.fingerprint(SOURCE_HTML) != block_html.fingerprint(
         SOURCE_HTML + " "
     )
+
+
+GUIDED = (
+    '<div data-regions=""></div>'
+    '<div data-list="table/rows" data-id-field="key"></div>'
+    '<div data-field="table/rows/0/label">A &amp; B</div>'
+)
+
+
+def test_the_guide_names_each_container_with_its_path():
+    assert block_html.guide(GUIDED) == [
+        block_html.Container("regions", []),
+        block_html.Container("list", ["table", "rows"], "key"),
+    ]
+
+
+def test_a_guide_is_not_a_field():
+    assert [p.path for p in block_html.pieces(GUIDED)] == [
+        ["table", "rows", "0", "label"]
+    ]
+
+
+def test_a_translator_is_sent_the_fields_as_they_were_written():
+    assert (
+        block_html.fields_html(GUIDED)
+        == '<div data-field="table/rows/0/label">A &amp; B</div>'
+    )
+
+
+def test_a_guide_element_written_otherwise_fails_loudly():
+    with pytest.raises(ValueError):
+        block_html.fields_html(
+            '<div data-list="rows" data-id-field="key" hidden></div>'
+        )
+
+
+def test_a_list_with_no_id_field_fails_loudly():
+    with pytest.raises(ValueError):
+        block_html.guide('<div data-list="rows"></div>')
+
+
+def test_plain_words_name_no_container():
+    assert block_html.guide("Plain words") == []
