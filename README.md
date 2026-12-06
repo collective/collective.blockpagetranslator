@@ -53,6 +53,16 @@ this translates whole pages, and keeps them translated.
   Machine translation makes the folders' translations first; a translation a
   person makes is renamed to the item's id; one that can't be there is
   refused.
+- **A translation follows its source, whatever changed it.** A site's
+  content can change without an editor's save (an import), so the sweep
+  checks each source page's translations: one that isn't what writing it now
+  would make (a block with no words added, removed or moved, an image, a
+  link, a template) is written again; one whose source moved, or was renamed
+  in a folder that keeps ids, moves with it. A machine translation whose
+  source is gone is deleted; one a person has worked on, or a folder still
+  holding anything, is kept and logged, for a person to decide. A
+  translation holding a block a person added is written only for new words:
+  rebuilt from its source, it would lose the block.
 - **Translation is never inside the editor's save.** After a save commits,
   the page is translated in the same request, every language at once, and the
   results written in one short transaction of their own; what isn't done in

@@ -456,12 +456,8 @@ def _layout(layout, ids: dict[str, str]):
     }
 
 
-def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
-    """Write `results` (the translations of `planned.texts`, in order) into
-    `source`'s translation into `language`, made if it has none. A result
-    whose source changed since `planned` is refused."""
-    if len(results) != len(planned.texts):
-        raise ValueError(f"{len(results)} results for {len(planned.texts)} texts")
+def _fingerprints(source) -> dict[str, str]:
+    """Each page field's and block's fingerprint now, by key."""
     current = {
         key: block_html.fingerprint(html) for key, html in _page_texts(source).items()
     }
@@ -470,6 +466,84 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
         for block_id, block in _all_blocks(source.blocks or {})
         if (html := _source_html(block))
     })
+    return current
+
+
+def built(
+    source,
+    translation,
+    language: str,
+    results: dict[str, str] | None = None,
+    current: dict[str, str] | None = None,
+) -> tuple[dict, dict]:
+    """The blocks and layout `translation` has once `results` (translated
+    HTML by key) are written: with none, what it should have now, the
+    source's structure and its fields the text doesn't hold, with the words
+    it has."""
+    builder = _Builder(
+        _by_canonical(translation),
+        results or {},
+        _fingerprints(source) if current is None else current,
+        IUUID(translation),
+    )
+    blocks, ids = builder.blocks(source.blocks or {})
+    return _Links(language).switch(blocks), _layout(source.blocks_layout, ids)
+
+
+def expected_place(source, language: str, create: bool):
+    """Where `source`'s translation belongs: (the translation of its folder,
+    the id it takes there: the source's in a folder that keeps ids, else
+    None). The folder's translation is None when it has none and `create`
+    is false. A language folder's translation is where it is."""
+    if ILanguageRootFolder.providedBy(source):
+        return None, None
+    folder = aq_parent(aq_inner(source))
+    parent = _translation(folder, language, create=create)
+    return parent, source.getId() if keeps_ids(source) else None
+
+
+def misplaced(source, translation, language: str) -> bool:
+    """Whether `translation` is not where its source's translation belongs:
+    its source moved, or was renamed in a folder that keeps ids."""
+    if ILanguageRootFolder.providedBy(source):
+        return False
+    parent, kept_id = expected_place(source, language, create=False)
+    if parent is None:
+        return True
+    here = aq_parent(aq_inner(translation))
+    if here.getPhysicalPath() != parent.getPhysicalPath():
+        return True
+    return kept_id is not None and translation.getId() != kept_id
+
+
+def _place(source, translation, language: str):
+    """`translation`, moved where its source's translation belongs
+    (expected_place), its folder's translation made first if it has none."""
+    if not misplaced(source, translation, language):
+        return translation
+    parent, kept_id = expected_place(source, language, create=True)
+    new_id = kept_id or translation.getId()
+    here = aq_parent(aq_inner(translation))
+    if new_id in parent.objectIds() and (
+        here.getPhysicalPath() != parent.getPhysicalPath()
+        or new_id != translation.getId()
+    ):
+        raise ValueError(
+            f"{'/'.join(parent.getPhysicalPath())}/{new_id} is taken: it is "
+            f"where {'/'.join(source.getPhysicalPath())}'s translation goes"
+        )
+    if here.getPhysicalPath() == parent.getPhysicalPath():
+        return api.content.rename(translation, new_id=new_id)
+    return api.content.move(translation, parent, id=new_id)
+
+
+def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
+    """Write `results` (the translations of `planned.texts`, in order) into
+    `source`'s translation into `language`, made if it has none. A result
+    whose source changed since `planned` is refused."""
+    if len(results) != len(planned.texts):
+        raise ValueError(f"{len(results)} results for {len(planned.texts)} texts")
+    current = _fingerprints(source)
     accepted, refused = {}, []
     for (key, _), translated in zip(planned.texts, results, strict=True):
         if current.get(key) != planned.fingerprints[key]:
@@ -483,13 +557,10 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
             f"{translation.portal_type} has no machine translation record "
             "(behavior collective.blockpagetranslator.machine_translation)"
         )
-    builder = _Builder(
-        _by_canonical(translation), accepted, current, IUUID(translation)
+    translation = _place(source, translation, language)
+    translation.blocks, translation.blocks_layout = built(
+        source, translation, language, accepted, current
     )
-    blocks, ids = builder.blocks(source.blocks or {})
-    links = _Links(language)
-    translation.blocks = links.switch(blocks)
-    translation.blocks_layout = _layout(source.blocks_layout, ids)
     record = _record(translation)
     for key, translated in accepted.items():
         if not key.startswith(PAGE_KEY):

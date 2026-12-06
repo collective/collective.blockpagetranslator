@@ -7,7 +7,8 @@ is still finishing its transaction, and Plone's indexing queue and
 plone.app.multilingual work with the current thread's transaction. Per page:
 
 1. read, in a transaction that is aborted: which blocks of each language
-   changed (translate.plan); a manual translation is left out;
+   changed (translate.plan), and which translations are out of date without
+   new words (follow.out_of_date); a manual translation is left out;
 2. translate, outside any transaction: every language at once, each in one
    call holding all the page's changed blocks;
 3. write, in one short transaction: every language's results
@@ -25,6 +26,7 @@ from AccessControl.SecurityManagement import getSecurityManager
 from AccessControl.SecurityManagement import newSecurityManager
 from AccessControl.SecurityManagement import setSecurityManager
 from AccessControl.SpecialUsers import system as system_user
+from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
@@ -133,9 +135,8 @@ def _read(site_path: str, uid: str):
         for language in machine_languages():
             if language == source:
                 continue
-            exists = translate.has_translation(page, language)
             plan = translate.plan(page, language)
-            if plan.texts or not exists:
+            if plan.texts or follow.out_of_date(page, language):
                 planned[language] = plan
         return translate_text, source, planned
 
