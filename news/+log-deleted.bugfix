@@ -1,0 +1,1 @@
+A translation deleted because its source is gone is logged, as one kept is. A source missing from the catalog's translation group (an import that didn't reindex it) shows as a deletion every sweep round instead of passing unseen.

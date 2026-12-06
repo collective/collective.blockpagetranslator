@@ -7,7 +7,8 @@ site's content without an editor's save, so the sweep finds each of these.
   a folder that keeps ids). translate.apply writes it, and moves it. One
   holding a block a person added is written only for new words, as before:
   rebuilt from its source, it would lose the block.
-- `remove_orphans`: a machine translation whose source is gone is deleted.
+- `remove_orphans`: a machine translation whose source is gone is deleted,
+  and logged.
   One a person has worked on (a block or a page field that is a person's) is
   kept and logged, for a person to decide; so is a folder that still holds
   anything. An item that was never a translation is not one of these.
@@ -129,4 +130,5 @@ def remove_orphans(site) -> dict[str, list[str]]:
                 continue
             api.content.delete(obj, check_linkintegrity=False)
             deleted.append(where)
+            logger.info("%s: its source is gone; deleted", where)
     return {"deleted": deleted, "kept": kept}
