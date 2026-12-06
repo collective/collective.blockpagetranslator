@@ -157,12 +157,15 @@ def test_in_a_folder_that_keeps_ids_a_renamed_source_s_translation_is_renamed(
     assert path(fr(renamed)) == "fr/templates/site-footer"
 
 
-def test_a_machine_translation_of_a_deleted_source_is_deleted(portal, page):
+def test_a_machine_translation_of_a_deleted_source_is_deleted(portal, page, caplog):
     where = path(fr(page))
     api.content.delete(page)
+    caplog.set_level(logging.INFO, logger="collective.blockpagetranslator")
     report = follow.remove_orphans(portal)
     assert report == {"deleted": [where], "kept": []}
     assert where.split("/")[-1] not in portal["fr"]
+    # Logged: a deletion is never silent.
+    assert f"{where}: its source is gone; deleted" in caplog.text
 
 
 def test_a_translation_a_person_worked_on_is_kept_and_logged(portal, page, caplog):
