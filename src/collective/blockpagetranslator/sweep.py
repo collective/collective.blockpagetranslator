@@ -14,6 +14,7 @@ refuses them) are logged, not retried forever. `translate-all` runs it from a
 shell, for a new language.
 """
 
+from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.translate import is_source
@@ -60,7 +61,8 @@ def release(site) -> None:
 
 def stale_pages(site) -> list[tuple[str, str]]:
     """(path, uid) of each source page with a machine language to make or
-    update, in path order; not one changed in the last GRACE_SECONDS."""
+    update (its words, or anything else: follow.out_of_date), in path order;
+    not one changed in the last GRACE_SECONDS."""
     if translator() is None:
         return []
     default = api.portal.get_registry_record("plone.default_language")
@@ -76,9 +78,9 @@ def stale_pages(site) -> list[tuple[str, str]]:
         if now - page.modified().timeTime() < GRACE_SECONDS:
             continue  # its save is translating it
         for language in languages:
-            if not translate.has_translation(page, language):
-                break
             if translate.plan(page, language).texts:
+                break
+            if follow.out_of_date(page, language):
                 break
         else:
             continue
@@ -89,14 +91,16 @@ def stale_pages(site) -> list[tuple[str, str]]:
 def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
     """One batch: `{"translated": [paths], "remaining": [paths]}`, with
     `"conflicted": [paths]` when pages' writes met editors' saves (left for a
-    later round), or `{"busy": True}` when another process holds the site's
-    claim. Run in a thread with no transaction of its own
-    (page_translation)."""
+    later round), `"deleted"` and `"kept"` when translations of sources that
+    are gone were found (follow.remove_orphans), or `{"busy": True}` when
+    another process holds the site's claim. Run in a thread with no
+    transaction of its own (page_translation)."""
     if not in_site(site_path, lambda site: claim(site, time.time()), commit=True):
         return {"busy": True}
     started = time.time()
     logger.info("sweep batch on %s: started at %.3f", site_path, started)
     try:
+        orphans = in_site(site_path, follow.remove_orphans, commit=True)
         # Finding them reads every source page, which can take longer than
         # a batch: its time is for translating, and starts after.
         stale = in_site(site_path, stale_pages, commit=False)
@@ -118,6 +122,7 @@ def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
         outcome = {"translated": translated, "remaining": remaining}
         if conflicted:
             outcome["conflicted"] = conflicted
+        outcome.update({key: paths for key, paths in orphans.items() if paths})
         return outcome
     finally:
         in_site(site_path, release, commit=True)

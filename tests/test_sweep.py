@@ -110,6 +110,31 @@ def test_a_batch_has_its_time_for_translating_however_long_finding_takes(
     assert translated_count(site) == 5
 
 
+def test_a_change_with_no_new_words_is_found_and_written(site):
+    sweep.sweep(path(site))
+    transaction.begin()
+    page = site["en"]["page-0"]
+    page.blocks = {**page.blocks, "img": {"@type": "image", "url": "/pic"}}
+    page.blocks_layout = {"items": ["img", "a"]}
+    transaction.commit()
+    outcome = sweep.batch(path(site), seconds=10)
+    assert outcome["translated"] == ["/plone/en/page-0"]
+    transaction.begin()
+    fr = ITranslationManager(site["en"]["page-0"]).get_translation("fr")
+    assert translated.layout(fr) == ["img", "a"]
+
+
+def test_a_machine_translation_whose_source_is_gone_is_deleted(site):
+    sweep.sweep(path(site))
+    transaction.begin()
+    api.content.delete(site["en"]["page-4"])
+    transaction.commit()
+    outcome = sweep.batch(path(site), seconds=10)
+    assert outcome["deleted"] == ["fr/page-4"]
+    transaction.begin()
+    assert "page-4" not in site["fr"]
+
+
 def test_one_sweep_at_a_time(site):
     sweep.claim(site, now=time.time())
     transaction.commit()
