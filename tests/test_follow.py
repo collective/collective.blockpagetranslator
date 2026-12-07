@@ -19,6 +19,7 @@ from plone import api
 from plone.app.multilingual.interfaces import IMutableTG
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
 from plone.app.multilingual.interfaces import ITG
+from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.multilingual.interfaces import NOTG
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
@@ -323,3 +324,51 @@ def test_a_source_with_another_translation_in_the_language_keeps_both(
     assert report == {"deleted": [], "kept": [where], "relinked": []}
     assert fr(page) == other
     assert where in caplog.text
+
+
+# A page a person translated, linked to its source as its translation: it
+# holds nothing machine translation wrote. It stays where it was put, and as
+# it is.
+
+
+@pytest.fixture
+def a_person_s(portal, sections):
+    _, _, page = sections
+    api.content.delete(fr(page))
+    elsewhere = api.content.create(
+        portal["fr"], "Document", id="elsewhere", title="Ailleurs"
+    )
+    own = make(
+        elsewhere,
+        "ma-page",
+        x={
+            "@type": "card",
+            "title": "Mes mots",
+            "href": "/x",
+            "searchableText": '<div data-field="title">Mes mots</div>',
+        },
+    )
+    ITranslationManager(page).register_translation("fr", own)
+    return page, own
+
+
+def test_a_person_s_page_is_not_moved(a_person_s):
+    page, own = a_person_s
+    where = path(own)
+    blocks = dict(own.blocks)
+    assert not follow.out_of_date(page, "fr")
+    assert translate.plan(page, "fr").texts == []
+    translate.translate_item(page, stub)
+    assert path(fr(page)) == where
+    # Nothing machine translated is added to it: its blocks and title are
+    # the person's.
+    assert fr(page).blocks == blocks
+    assert fr(page).title == "Ma-Page"
+
+
+def test_a_person_s_page_whose_source_is_gone_stays(portal, a_person_s):
+    page, own = a_person_s
+    where = path(own)
+    api.content.delete(page)
+    follow.remove_orphans(portal)
+    assert portal.unrestrictedTraverse(where) == own

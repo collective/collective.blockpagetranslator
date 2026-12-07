@@ -136,6 +136,9 @@ field (the hidden record): machine translation writes only what is its own.
   page. A block with words and no record is a person's too. A block with
   no words, copied as it was because its source had none, is no one's yet:
   once its source has words, they are translated.
+- A page a person translated by hand and linked to its source as its
+  translation (nothing in it copied from the source: no `@canonical` block,
+  no recorded field) is theirs: it is never written to, moved or deleted.
 - A frontend can tell visitors a page is machine translated: any block with
   `@translation.by` set to `"machine"` (Inka's frontend guide, "A translated
   block's record").

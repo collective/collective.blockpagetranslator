@@ -17,7 +17,9 @@ So:
 - **Only what changed is sent.** A machine block whose fingerprint is the
   source's is not sent again.
 - **A person's block is never written.** A block that is "manual", or a block
-  with text and no record, is a person's.
+  with text and no record, is a person's. So is a whole page with nothing
+  copied from a source in it (a page a person translated, linked as the
+  translation, made_by_hand): it is left as it is, where it is.
 - **The translation follows the source's structure,** its layout and its
   blocks, at any depth. A machine block is the source block with its
   translation written over it, so a field the HTML doesn't hold (a link's
@@ -240,6 +242,23 @@ def _record(translation) -> dict:
     return dict(getattr(translation, FIELD, None) or {})
 
 
+def made_by_hand(obj) -> bool:
+    """Whether nothing in `obj` was copied from a source: no block copied from
+    another (`@canonical`, as machine translation and a person's Translate
+    copy them) and no page field machine translation recorded. A page a
+    person translated and linked to its source as its translation is theirs:
+    it is never written to or moved. A language folder is translated as the
+    home page (home.py), whatever it holds."""
+    if ILanguageRootFolder.providedBy(obj):
+        return False
+    if any(name in _record(obj) for name in PAGE_FIELDS):
+        return False
+    return not any(
+        isinstance(block, dict) and block.get("@canonical")
+        for _, block in _all_blocks(getattr(obj, "blocks", None) or {})
+    )
+
+
 def has_translation(source, language: str) -> bool:
     return ITranslationManager(source).has_translation(language)
 
@@ -289,9 +308,11 @@ def plan(source, language: str) -> Plan:
     field whose source changed since machine translation wrote it, or that
     has no translation yet; never a person's."""
     translation = _translation(source, language, create=False)
+    planned = Plan()
+    if translation is not None and made_by_hand(translation):
+        return planned
     translated = _by_canonical(translation)
     record = _record(translation) if translation is not None else {}
-    planned = Plan()
     for key, html in _page_texts(source).items():
         fingerprint = block_html.fingerprint(html)
         ours = _page_field_is_machine(translation, key)
@@ -604,6 +625,9 @@ def translate_item(source, translator: Translator) -> dict[str, dict]:
     reports = {}
     for target in machine_languages():
         if target == language:
+            continue
+        translation = _translation(source, target, create=False)
+        if translation is not None and made_by_hand(translation):
             continue
         planned = plan(source, target)
         texts = [html for _, html in planned.texts]
