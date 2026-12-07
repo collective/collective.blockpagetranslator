@@ -1,0 +1,118 @@
+"""A stand-in for Google's Cloud Translation Basic (v2) endpoint, for tests:
+this package's, and any suite that runs a Plone with the package installed
+(a CI's end-to-end tests), so nothing calls Google or needs a key.
+
+Each text comes back as the target language, a colon, and the text
+(`fr:<p>One</p>`), unless a reply is queued (`reply`, `error`), which is used
+once. Every request is kept (`requests`).
+
+In a test: `with FakeGoogle() as google:` and point the translator at
+`google.url`. From a shell, for a Plone started beside it:
+
+    python -m collective.blockpagetranslator.fake_google [port]
+
+prints its URL; set BLOCKPAGETRANSLATOR_GOOGLE_URL (translators.py) to it in
+that Plone's environment.
+"""
+
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer
+
+import json
+import sys
+import threading
+
+
+PATH = "/language/translate/v2"
+
+
+class FakeGoogle:
+    def __init__(self, host: str = "127.0.0.1", port: int = 0):
+        self.requests: list[dict] = []
+        self.replies: list[tuple[int, dict]] = []
+        self.lock = threading.Lock()
+        self.server = ThreadingHTTPServer((host, port), self._handler())
+        self.url = f"http://{host}:{self.server.server_port}{PATH}"
+        self.thread: threading.Thread | None = None
+
+    def reply(self, status: int, payload: dict) -> None:
+        """Answer the next request with `payload` and `status`."""
+        with self.lock:
+            self.replies.append((status, payload))
+
+    def error(self, status: int, message: str) -> None:
+        """Answer the next request with an error, as Google writes one."""
+        self.reply(status, {"error": {"code": status, "message": message}})
+
+    def start(self) -> "FakeGoogle":
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def __enter__(self) -> "FakeGoogle":
+        return self.start()
+
+    def __exit__(self, *exc) -> None:
+        self.stop()
+
+    def _answer(self, body: dict) -> tuple[int, dict]:
+        with self.lock:
+            if self.replies:
+                return self.replies.pop(0)
+        return 200, {
+            "data": {
+                "translations": [
+                    {"translatedText": f"{body['target']}:{text}"} for text in body["q"]
+                ]
+            }
+        }
+
+    def _handler(self):
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                with fake.lock:
+                    fake.requests.append({
+                        "path": self.path,
+                        "headers": dict(self.headers),
+                        "body": body,
+                    })
+                if self.path.split("?")[0] != PATH:
+                    status, payload = 404, {"error": {"code": 404, "message": "Not Found"}}
+                else:
+                    status, payload = fake._answer(body)
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        return Handler
+
+
+def main(argv: list[str] = sys.argv) -> int:
+    port = int(argv[1]) if len(argv) > 1 else 0
+    fake = FakeGoogle(port=port)
+    print(fake.url, flush=True)
+    try:
+        fake.server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        fake.server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
