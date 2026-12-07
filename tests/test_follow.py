@@ -16,9 +16,13 @@ with no editor's save (an import), so the sweep finds each of these.
 from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
 from plone import api
+from plone.app.multilingual.interfaces import IMutableTG
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
+from plone.app.multilingual.interfaces import ITG
+from plone.app.multilingual.interfaces import NOTG
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
+from plone.uuid.interfaces import IUUID
 from zope.interface import alsoProvides
 
 import logging
@@ -162,7 +166,7 @@ def test_a_machine_translation_of_a_deleted_source_is_deleted(portal, page, capl
     api.content.delete(page)
     caplog.set_level(logging.INFO, logger="collective.blockpagetranslator")
     report = follow.remove_orphans(portal)
-    assert report == {"deleted": [where], "kept": []}
+    assert report == {"deleted": [where], "kept": [], "relinked": []}
     assert where.split("/")[-1] not in portal["fr"]
     # Logged: a deletion is never silent.
     assert f"{where}: its source is gone; deleted" in caplog.text
@@ -183,7 +187,11 @@ def test_a_translation_a_person_worked_on_is_kept_and_logged(portal, page, caplo
     where = path(t)
     api.content.delete(page)
     caplog.set_level(logging.WARNING, logger="collective.blockpagetranslator")
-    assert follow.remove_orphans(portal) == {"deleted": [], "kept": [where]}
+    assert follow.remove_orphans(portal) == {
+        "deleted": [],
+        "kept": [where],
+        "relinked": [],
+    }
     assert "report" in portal["fr"]
     assert where in caplog.text
 
@@ -207,7 +215,7 @@ def test_a_folder_still_holding_something_is_kept(portal, sections):
 
 
 def test_the_language_folders_and_a_source_s_translation_stay(portal, page):
-    assert follow.remove_orphans(portal) == {"deleted": [], "kept": []}
+    assert follow.remove_orphans(portal) == {"deleted": [], "kept": [], "relinked": []}
     assert fr(page) is not None
 
 
@@ -251,4 +259,67 @@ def test_the_shared_folder_is_never_an_orphan(portal):
     shared.blocks = {"x": {**card("Copied"), "@canonical": "y"}}
     shared.blocks_layout = {"items": ["x"]}
     shared.reindexObject()
-    assert follow.remove_orphans(portal) == {"deleted": [], "kept": []}
+    assert follow.remove_orphans(portal) == {"deleted": [], "kept": [], "relinked": []}
+
+
+# The translation group is the catalog's: an import can leave it wrong (a
+# source re-imported, or its group never reindexed). The translation records
+# its source's UID, so a group that has lost the source isn't taken for a
+# deleted source.
+
+
+def test_a_translation_records_its_source(page):
+    assert translate._record(fr(page))["source_uid"] == IUUID(page)
+
+
+def test_a_source_with_a_new_group_gets_its_translation_back(portal, page, caplog):
+    # As a source deleted and imported again under its UID: a new group.
+    t = fr(page)
+    where = path(t)
+    IMutableTG(page).set(NOTG)
+    page.reindexObject(idxs=["TranslationGroup"])
+    assert fr(page) is None
+    caplog.set_level(logging.WARNING, logger="collective.blockpagetranslator")
+    assert follow.remove_orphans(portal) == {
+        "deleted": [],
+        "kept": [],
+        "relinked": [where],
+    }
+    assert fr(page) == t
+    assert where in caplog.text
+
+
+def test_a_source_whose_group_was_never_indexed_keeps_its_translation(portal, page):
+    # Its group stored, but the catalog's entry for it empty, as an import
+    # left one.
+    t = fr(page)
+    catalog = portal.portal_catalog
+    rid = catalog.getrid("/".join(page.getPhysicalPath()))
+    index = catalog._catalog.getIndex("TranslationGroup")
+    index.unindex_object(rid)
+    index.insertForwardIndexEntry("", rid)
+    index._unindex[rid] = ""
+    assert fr(page) == t and not translate.translation_of(t, "en")
+    assert follow.remove_orphans(portal)["deleted"] == []
+    assert fr(page) == t
+    # The source's entry is put right: the next round finds nothing.
+    assert follow.remove_orphans(portal) == {"deleted": [], "kept": [], "relinked": []}
+
+
+def test_a_source_with_another_translation_in_the_language_keeps_both(
+    portal, page, caplog
+):
+    old = fr(page)
+    where = path(old)
+    IMutableTG(page).set(NOTG)
+    page.reindexObject(idxs=["TranslationGroup"])
+    # A page a person linked as its translation in the new group.
+    other = api.content.create(portal["fr"], "Document", id="other", title="Autre")
+    IMutableTG(other).set(ITG(page))
+    other.reindexObject(idxs=["TranslationGroup"])
+    assert fr(page) == other
+    caplog.set_level(logging.WARNING, logger="collective.blockpagetranslator")
+    report = follow.remove_orphans(portal)
+    assert report == {"deleted": [], "kept": [where], "relinked": []}
+    assert fr(page) == other
+    assert where in caplog.text

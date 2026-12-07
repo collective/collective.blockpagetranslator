@@ -60,7 +60,10 @@ this translates whole pages, and keeps them translated.
   link, a template) is written again; one whose source moved, or was renamed
   in a folder that keeps ids, moves with it. A machine translation whose
   source is gone is deleted; one a person has worked on, or a folder still
-  holding anything, is kept and logged, for a person to decide. A
+  holding anything, is kept and logged, for a person to decide. Whether the
+  source is gone is its own record's to say, by the source's uid, not only
+  the translation group's (the catalog's, which an import can leave wrong): a
+  source still there gets its translation back, and the change is logged. A
   translation holding a block a person added is written only for new words:
   rebuilt from its source, it would lose the block.
 - **Translation is never inside the editor's save.** After a save commits,
