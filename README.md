@@ -71,10 +71,14 @@ this translates whole pages, and keeps them translated.
   results written in one short transaction of their own; what isn't done in
   a few seconds is left for the sweep, an endpoint called on a schedule
   (Setup, below).
-- **Translators** are named utilities: plone.app.multilingual's
-  `IExternalTranslationService` where it is available (Google, and the
-  services collective.translators adds), and a pseudo-localising translator
-  for trying a site in a language before paying for one.
+- **Translators:** Google Cloud Translation Basic (v2), sent each page's
+  HTML in as few requests as its limits allow, retried on rate limits and
+  server errors; and a pseudo-localising translator for trying a site in a
+  language before paying for one. A translator that fails raises: nothing is
+  written, and the page stays stale for the sweep. plone.app.multilingual's
+  `IExternalTranslationService` (10.0, with the services
+  collective.translators adds) can come later as another translator: its
+  own Google service sends one text per request.
 
 ## Also
 
@@ -90,7 +94,15 @@ Its settings are in the site's registry:
 
 - `collective.blockpagetranslator.translator`: the translator, which turns
   machine translation on. `stub` marks each field `[<language>] `, to try a
-  site in a language before paying for one. Empty: off.
+  site in a language before paying for one. `google` uses Google Cloud
+  Translation, with the site's key in plone.app.multilingual's "Google
+  Translation API Key" (`plone.google_translation_key`, its control panel);
+  with no key, translation is off, and the log says so. Empty: off.
+
+For tests, `collective.blockpagetranslator.fake_google` stands in for
+Google's endpoint (`python -m collective.blockpagetranslator.fake_google
+[port]` prints its URL); set `BLOCKPAGETRANSLATOR_GOOGLE_URL` to it in the
+environment of a Plone under test.
 - `collective.blockpagetranslator.machine_languages`: the languages pages are
   machine-translated into, from the site's default language. A language not
   listed is translated by people, or not at all.

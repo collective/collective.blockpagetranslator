@@ -1,7 +1,24 @@
 """Translators: a block's HTML and the source and target languages, to the
-translated HTML, in the same order (translate.Translator)."""
+translated HTML, in the same order (translate.Translator). A translator that
+can't translate raises: nothing is written, and the page stays stale for the
+sweep."""
 
 from lxml import html as lxml_html
+
+import json
+import logging
+import os
+import random
+import time
+import urllib.error
+import urllib.request
+
+
+logger = logging.getLogger("collective.blockpagetranslator")
+
+
+class TranslatorError(Exception):
+    """The translator could not translate the texts it was given."""
 
 
 def _first_text(element):
@@ -32,4 +49,118 @@ def stub(htmls: list[str], source: str, target: str) -> list[str]:
     return out
 
 
-TRANSLATORS = {"stub": stub}
+# Google Cloud Translation Basic (v2). The URL can be set for a process, so a
+# Plone started for end-to-end tests uses fake_google.py instead.
+GOOGLE_URL = "https://translation.googleapis.com/language/translate/v2"
+GOOGLE_URL_SETTING = "BLOCKPAGETRANSLATOR_GOOGLE_URL"
+# Google's limits per request: at most 128 texts, and about 5 000 characters
+# recommended (100 KB at most). A longer text is sent on its own.
+GOOGLE_MAX_TEXTS = 128
+GOOGLE_MAX_CHARACTERS = 5000
+# Tries per request; a rate limit or a server error waits and tries again.
+GOOGLE_ATTEMPTS = 4
+GOOGLE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+GOOGLE_TIMEOUT_SECONDS = 30
+
+
+def wait(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _requests(htmls: list[str]) -> list[list[str]]:
+    """The texts in order, grouped under Google's limits."""
+    groups: list[list[str]] = []
+    group: list[str] = []
+    size = 0
+    for html in htmls:
+        if group and (
+            len(group) == GOOGLE_MAX_TEXTS or size + len(html) > GOOGLE_MAX_CHARACTERS
+        ):
+            groups.append(group)
+            group, size = [], 0
+        group.append(html)
+        size += len(html)
+    if group:
+        groups.append(group)
+    return groups
+
+
+def _error_message(error: urllib.error.HTTPError) -> str:
+    """Google's message for an error answer, or its status's reason."""
+    try:
+        return json.loads(error.read())["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return str(error.reason)
+
+
+def _google_request(texts: list[str], source: str, target: str, key: str) -> list[str]:
+    url = os.environ.get(GOOGLE_URL_SETTING) or GOOGLE_URL
+    body = json.dumps({
+        "q": texts,
+        "source": source,
+        "target": target,
+        "format": "html",
+    }).encode()
+    for attempt in range(1, GOOGLE_ATTEMPTS + 1):
+        request = urllib.request.Request(  # noqa: S310 (Google's URL, or a test's)
+            url,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json; charset=utf-8",
+                # In a header, never the URL: URLs end up in logs.
+                "X-Goog-Api-Key": key,
+            },
+        )
+        try:
+            with urllib.request.urlopen(  # noqa: S310 (a fixed https URL, or a test's)
+                request, timeout=GOOGLE_TIMEOUT_SECONDS
+            ) as response:
+                payload = json.load(response)
+            break
+        except urllib.error.HTTPError as error:
+            problem = f"{error.code} {_error_message(error)}"
+            if error.code not in GOOGLE_RETRY_STATUSES:
+                raise TranslatorError(f"Google Translate refused: {problem}") from None
+        except (urllib.error.URLError, TimeoutError) as error:
+            problem = str(getattr(error, "reason", error))
+        if attempt == GOOGLE_ATTEMPTS:
+            raise TranslatorError(
+                f"Google Translate failed {attempt} times, last: {problem}"
+            )
+        # Twice as long each time, with jitter so retries don't line up.
+        wait(2 ** (attempt - 1) * random.uniform(1.0, 1.25))  # noqa: S311
+    try:
+        translated = [
+            item["translatedText"] for item in payload["data"]["translations"]
+        ]
+    except (KeyError, TypeError):
+        raise TranslatorError(
+            "Google Translate answered without translations"
+        ) from None
+    if len(translated) != len(texts):
+        raise TranslatorError(
+            f"Google Translate answered {len(translated)} translations "
+            f"for {len(texts)} texts"
+        )
+    logger.info(
+        "google: %d text(s), %d characters, %s to %s",
+        len(texts),
+        sum(len(text) for text in texts),
+        source,
+        target,
+    )
+    return translated
+
+
+def google(htmls: list[str], source: str, target: str, *, key: str) -> list[str]:
+    """Google Cloud Translation Basic (v2), with HTML: markup, `translate="no"`
+    and attributes are Google's to keep. `key` is the site's
+    (settings.translator)."""
+    out: list[str] = []
+    for texts in _requests(htmls):
+        out += _google_request(texts, source, target, key)
+    return out
+
+
+TRANSLATORS = {"stub": stub, "google": google}

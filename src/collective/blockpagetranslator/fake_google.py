@@ -85,7 +85,10 @@ class FakeGoogle:
                         "body": body,
                     })
                 if self.path.split("?")[0] != PATH:
-                    status, payload = 404, {"error": {"code": 404, "message": "Not Found"}}
+                    status, payload = (
+                        404,
+                        {"error": {"code": 404, "message": "Not Found"}},
+                    )
                 else:
                     status, payload = fake._answer(body)
                 data = json.dumps(payload).encode()

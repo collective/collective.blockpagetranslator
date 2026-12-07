@@ -135,7 +135,9 @@ def test_the_characters_sent_are_logged(google, caplog):
 @pytest.fixture
 def site(multilingual):
     portal = multilingual["portal"]
-    api.portal.set_registry_record("collective.blockpagetranslator.translator", "google")
+    api.portal.set_registry_record(
+        "collective.blockpagetranslator.translator", "google"
+    )
     return portal
 
 
