@@ -36,14 +36,14 @@ def card(title):
 
 class Recording:
     """A translator that records what it is sent: `<target>~` before each
-    text's HTML."""
+    field's words."""
 
     def __init__(self):
         self.calls = []
 
     def __call__(self, htmls, source, target):
         self.calls.append((list(htmls), source, target))
-        return [f"{target}~{html}" for html in htmls]
+        return translators.mark(htmls, f"{target}~")
 
     def texts(self):
         return [html for htmls, _, _ in self.calls for html in htmls]
@@ -103,9 +103,10 @@ def test_only_the_named_pages_are_translated(site, recording):
 def test_the_named_translator_is_used_not_the_site_s(site, recording):
     run(site, ["/en/page-0"])
     assert recording.calls
-    assert api.portal.get_registry_record(
-        "collective.blockpagetranslator.translator"
-    ) == "stub"
+    assert (
+        api.portal.get_registry_record("collective.blockpagetranslator.translator")
+        == "stub"
+    )
     fr = french(site, 0)
     assert fr.title == "fr~Page 0"
     assert translated.block(fr, "a")["@translation"]["by"] == "machine"
@@ -194,7 +195,7 @@ def test_a_language_that_fails_is_reported_and_the_rest_written(site, monkeypatc
     def failing(htmls, source, target):
         if any("Card 1" in html for html in htmls):
             raise translators.TranslatorError("refused")
-        return [f"{target}~{html}" for html in htmls]
+        return translators.mark(htmls, f"{target}~")
 
     monkeypatch.setitem(translators.TRANSLATORS, "recording", failing)
     outcome = run(site, ["/en/page-0", "/en/page-1"])
@@ -236,7 +237,7 @@ def test_google_uses_the_site_s_key(site, google):
 
 
 def test_google_with_no_key_is_refused_before_anything_is_sent(site, google):
-    with pytest.raises(translate_pages.Refused, match="plone.google_translation_key"):
+    with pytest.raises(translate_pages.Refused, match=r"plone\.google_translation_key"):
         run(site, ["/en/page-0"], translator="google")
     assert google.requests == []
 

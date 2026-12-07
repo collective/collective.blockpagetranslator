@@ -32,21 +32,30 @@ def _first_text(element):
     return None
 
 
-def stub(htmls: list[str], source: str, target: str) -> list[str]:
-    """A pseudo-translation, to try a site in a language without paying for
-    one: each field's text marked `[<target>] `, its markup as it is. A field
-    marked translate="no" is left alone."""
+def mark(htmls: list[str], prefix: str) -> list[str]:
+    """Each field's first text with `prefix` before it, its markup as it is; a
+    field marked translate="no" left alone. What a translator would change,
+    made visible (the stub, and fake_google's answers)."""
     out = []
     for html in htmls:
         parts = []
         for element in lxml_html.fragments_fromstring(html):
+            if isinstance(element, str):
+                parts.append(f"{prefix}{element}" if element.strip() else element)
+                continue
             if element.get("translate") != "no":
                 first = _first_text(element)
                 if first is not None:
-                    first.text = f"[{target}] {first.text}"
+                    first.text = f"{prefix}{first.text}"
             parts.append(lxml_html.tostring(element, encoding="unicode"))
         out.append("".join(parts))
     return out
+
+
+def stub(htmls: list[str], source: str, target: str) -> list[str]:
+    """A pseudo-translation, to try a site in a language without paying for
+    one: each field's text marked `[<target>] ` (mark)."""
+    return mark(htmls, f"[{target}] ")
 
 
 # Google Cloud Translation Basic (v2). The URL can be set for a process, so a

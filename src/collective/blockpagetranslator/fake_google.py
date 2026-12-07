@@ -2,9 +2,10 @@
 this package's, and any suite that runs a Plone with the package installed
 (a CI's end-to-end tests), so nothing calls Google or needs a key.
 
-Each text comes back as the target language, a colon, and the text
-(`fr:<p>One</p>`), unless a reply is queued (`reply`, `error`), which is used
-once. Every request is kept (`requests`).
+Each text comes back with the target language and a colon before each
+field's words (`<p>fr:One</p>`), markup and translate="no" kept, as Google
+keeps them, so a Plone can write it back; unless a reply is queued (`reply`,
+`error`), which is used once. Every request is kept (`requests`).
 
 In a test: `with FakeGoogle() as google:` and point the translator at
 `google.url`. From a shell, for a Plone started beside it:
@@ -15,6 +16,7 @@ prints its URL; set BLOCKPAGETRANSLATOR_GOOGLE_URL (translators.py) to it in
 that Plone's environment.
 """
 
+from collective.blockpagetranslator.translators import mark
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
 
@@ -66,7 +68,8 @@ class FakeGoogle:
         return 200, {
             "data": {
                 "translations": [
-                    {"translatedText": f"{body['target']}:{text}"} for text in body["q"]
+                    {"translatedText": text}
+                    for text in mark(body["q"], f"{body['target']}:")
                 ]
             }
         }

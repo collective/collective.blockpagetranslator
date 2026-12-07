@@ -39,28 +39,46 @@ def installed() -> bool:
     return _registry() is not None
 
 
+class NoKey(LookupError):
+    """The translator needs the site's key, and the site has none."""
+
+
+def by_name(name: str):
+    """The translator `name`, with the site's key if it needs one. A name that
+    is no translator raises KeyError; Google with no key, NoKey. Read in the
+    site (a translator runs in a thread without one)."""
+    if name not in TRANSLATORS:
+        raise KeyError(f"{name!r} is not one of {sorted(TRANSLATORS)}")
+    if name == "google":
+        registry = queryUtility(IRegistry)
+        key = (
+            (registry.get(GOOGLE_KEY) if registry is not None else None) or ""
+        ).strip()
+        if not key:
+            raise NoKey(f"{GOOGLE_KEY} is empty")
+        return partial(TRANSLATORS[name], key=key)
+    return TRANSLATORS[name]
+
+
 def translator():
     """The site's translator, or None when machine translation is off there.
     A name that is no translator raises. Google with no key is off, and says
-    so: a key pasted later turns it on, with nothing else to change. Read in
-    the site (a translator runs in a thread without one)."""
+    so: a key pasted later turns it on, with nothing else to change."""
     registry = _registry()
     name = registry[TRANSLATOR] if registry is not None else None
     if not name:
         return None
-    if name not in TRANSLATORS:
-        raise KeyError(f"{TRANSLATOR}={name!r}: not one of {sorted(TRANSLATORS)}")
-    if name == "google":
-        key = (registry.get(GOOGLE_KEY) or "").strip()
-        if not key:
-            logger.warning(
-                "%s is google, but %s is empty: machine translation is off",
-                TRANSLATOR,
-                GOOGLE_KEY,
-            )
-            return None
-        return partial(TRANSLATORS[name], key=key)
-    return TRANSLATORS[name]
+    try:
+        return by_name(name)
+    except KeyError as error:
+        raise KeyError(f"{TRANSLATOR}: {error.args[0]}") from None
+    except NoKey:
+        logger.warning(
+            "%s is google, but %s is empty: machine translation is off",
+            TRANSLATOR,
+            GOOGLE_KEY,
+        )
+        return None
 
 
 def machine_languages() -> list[str]:

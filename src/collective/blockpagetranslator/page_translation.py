@@ -121,24 +121,31 @@ def _page(uid: str):
     return page
 
 
-def _read(site_path: str, uid: str):
-    """The site's translator, the page's language, and what each machine
-    language needs (a person's blocks and fields are never planned)."""
+def _read(
+    site_path: str,
+    uid: str,
+    translate_text=None,
+    languages: list[str] | None = None,
+    again: bool = False,
+):
+    """The translator (the site's unless given), the page's language, and
+    what each machine language (or each of `languages`) needs; a person's
+    blocks and fields are never planned. `again`: translate.plan."""
 
     def read(site):
-        translate_text = translator()
-        if translate_text is None:
+        chosen = translate_text if translate_text is not None else translator()
+        if chosen is None:
             return None, None, {}
         page = _page(uid)
         source = ILanguage(page).get_language()
         planned = {}
-        for language in machine_languages():
+        for language in languages if languages is not None else machine_languages():
             if language == source:
                 continue
-            plan = translate.plan(page, language)
+            plan = translate.plan(page, language, again=again)
             if plan.texts or follow.out_of_date(page, language):
                 planned[language] = plan
-        return translate_text, source, planned
+        return chosen, source, planned
 
     return in_site(site_path, read, commit=False)
 
@@ -181,15 +188,27 @@ def _translate_all(
 
 
 def translate_page(
-    site_path: str, uid: str, deadline: float, *, retry: bool
+    site_path: str,
+    uid: str,
+    deadline: float,
+    *,
+    retry: bool,
+    translate_text=None,
+    languages: list[str] | None = None,
+    again: bool = False,
 ) -> dict[str, dict]:
     """Translate the page `uid` into each machine language whose translation
     isn't manual; nothing written after `deadline` (time.monotonic()). Run in
     a thread of its own. Returns each language's report; a language missing
     from it was left for the sweep. With `retry` (a save: its editor waits
     for it), a write that meets a conflict runs again until the deadline;
-    without (the sweep: nobody waits), the ConflictError is raised at once."""
-    translate_text, source, planned = _read(site_path, uid)
+    without (the sweep: nobody waits), the ConflictError is raised at once.
+    `translate_text`, `languages` and `again` are for named pages
+    (translate_pages.py): another translator than the site's, into those
+    languages, its machine blocks sent again."""
+    translate_text, source, planned = _read(
+        site_path, uid, translate_text, languages, again
+    )
     if not planned:
         return {}
     results = _translate_all(translate_text, source, planned, uid, deadline)

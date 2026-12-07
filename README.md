@@ -98,14 +98,15 @@ Its settings are in the site's registry:
   Translation, with the site's key in plone.app.multilingual's "Google
   Translation API Key" (`plone.google_translation_key`, its control panel);
   with no key, translation is off, and the log says so. Empty: off.
+- `collective.blockpagetranslator.machine_languages`: the languages pages are
+  machine-translated into, from the site's default language. A language not
+  listed is translated by people, or not at all.
 
 For tests, `collective.blockpagetranslator.fake_google` stands in for
 Google's endpoint (`python -m collective.blockpagetranslator.fake_google
 [port]` prints its URL); set `BLOCKPAGETRANSLATOR_GOOGLE_URL` to it in the
-environment of a Plone under test.
-- `collective.blockpagetranslator.machine_languages`: the languages pages are
-  machine-translated into, from the site's default language. A language not
-  listed is translated by people, or not at all.
+environment of a Plone under test. It answers each field's words with the
+language before them (`<p>fr:One</p>`), its markup kept.
 
 Translation happens in the web servers, with no background queue:
 
@@ -120,6 +121,13 @@ Translation happens in the web servers, with no background queue:
   it to one web server at a time; a page changed in the last 30 seconds is
   left to its save. `translate-all <zope.conf> <site path>` runs the same
   sweep from a shell, to fill a new language.
+- **Named pages.** `translate-pages <zope.conf> <site path> <page path>...
+  --translator google [--language fr] [--max-characters 100000]` translates
+  only those pages, with that translator, whatever the site's: to try a paid
+  translator on a few pages while the site's stays the stub. Their machine
+  blocks are sent again; a person's are still theirs. The characters are
+  counted first and a run over the cap sends nothing; it prints what was sent
+  and an estimate of its cost, and holds the sweep's claim while it runs.
 
 Set `BLOCKPAGETRANSLATOR_SWEEP_SECONDS` on the web server's start command
 only, never in the app's environment: the release, an import and every

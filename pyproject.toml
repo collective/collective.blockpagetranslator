@@ -55,6 +55,7 @@ release = [
 
 [project.scripts]
 translate-all = "collective.blockpagetranslator.sweep:main"
+translate-pages = "collective.blockpagetranslator.translate_pages:main"
 
 [project.entry-points."plone.autoinclude.plugin"]
 target = "plone"

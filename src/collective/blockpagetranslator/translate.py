@@ -303,10 +303,11 @@ def _page_field_is_machine(translation, key: str) -> bool | None:
     return block_html.fingerprint(current) == record["written"]
 
 
-def plan(source, language: str) -> Plan:
+def plan(source, language: str, *, again: bool = False) -> Plan:
     """What to send to translate `source` into `language`: each block and page
     field whose source changed since machine translation wrote it, or that
-    has no translation yet; never a person's."""
+    has no translation yet; never a person's. With `again`, every machine
+    one too (another translator's words for the same source)."""
     translation = _translation(source, language, create=False)
     planned = Plan()
     if translation is not None and made_by_hand(translation):
@@ -318,7 +319,7 @@ def plan(source, language: str) -> Plan:
         ours = _page_field_is_machine(translation, key)
         if ours is False:
             continue
-        if ours and record[key[len(PAGE_KEY) :]]["source"] == fingerprint:
+        if ours and not again and record[key[len(PAGE_KEY) :]]["source"] == fingerprint:
             continue
         planned.texts.append((key, html))
         planned.fingerprints[key] = fingerprint
@@ -331,7 +332,10 @@ def plan(source, language: str) -> Plan:
             target = translated[block_id][1]
             if _a_person_s(target):
                 continue
-            if (target.get("@translation") or {}).get("fingerprint") == fingerprint:
+            if (
+                not again
+                and (target.get("@translation") or {}).get("fingerprint") == fingerprint
+            ):
                 continue
         planned.texts.append((block_id, block_html.fields_html(html)))
         planned.fingerprints[block_id] = fingerprint

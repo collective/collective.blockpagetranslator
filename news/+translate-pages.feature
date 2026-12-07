@@ -1,0 +1,1 @@
+`translate-pages`: named pages translated from a shell with a translator of their own (Google, while the site's stays the stub), their machine blocks sent again and a person's left alone; the characters counted against a cap before anything is sent, and the cost estimated. `fake_google` now answers inside each field, as Google does, so a Plone can write its answers back.
