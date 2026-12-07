@@ -1,0 +1,258 @@
+"""Translating named pages from a shell (`translate-pages`): a few pages with
+a real translator while the site's stays the stub, to check it on real
+content before paying for a whole site.
+
+The named pages are translated with the named translator, whatever the
+site's setting, the machine-written blocks again too (a stub's French is
+up to date by its fingerprints); a person's blocks are still theirs. The
+characters are counted before anything is sent, and a run over the cap
+sends nothing.
+"""
+
+from collective.blockpagetranslator import sweep
+from collective.blockpagetranslator import translate_pages
+from collective.blockpagetranslator import translators
+from collective.blockpagetranslator.fake_google import FakeGoogle
+from plone import api
+from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
+from plone.app.multilingual.interfaces import ITranslationManager
+from plone.app.testing import setRoles
+from plone.app.testing import TEST_USER_ID
+from zope.interface import alsoProvides
+
+import pytest
+import time
+import transaction
+import translated
+
+
+def card(title):
+    return {
+        "@type": "card",
+        "title": title,
+        "searchableText": f'<div data-field="title">{title}</div>',
+    }
+
+
+class Recording:
+    """A translator that records what it is sent: `<target>~` before each
+    text's HTML."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, htmls, source, target):
+        self.calls.append((list(htmls), source, target))
+        return [f"{target}~{html}" for html in htmls]
+
+    def texts(self):
+        return [html for htmls, _, _ in self.calls for html in htmls]
+
+
+@pytest.fixture
+def recording(monkeypatch):
+    fake = Recording()
+    monkeypatch.setitem(translators.TRANSLATORS, "recording", fake)
+    return fake
+
+
+@pytest.fixture
+def site(multilingual_functional, monkeypatch):
+    monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
+    portal = multilingual_functional["portal"]
+    setRoles(portal, TEST_USER_ID, ["Manager"])
+    alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
+    # Made with machine translation off, as an import makes them; the site's
+    # translator is the stub after.
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "")
+    for n in range(3):
+        page = api.content.create(
+            portal["en"], "Document", id=f"page-{n}", title=f"Page {n}"
+        )
+        page.blocks = {"a": card(f"Card {n}")}
+        page.blocks_layout = {"items": ["a"]}
+        page.reindexObject()
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "stub")
+    transaction.commit()
+    return portal
+
+
+def path(portal):
+    return "/".join(portal.getPhysicalPath())
+
+
+def french(portal, n):
+    transaction.begin()  # see what was committed
+    return ITranslationManager(portal["en"][f"page-{n}"]).get_translation("fr")
+
+
+def run(portal, pages, **options):
+    return translate_pages.translate_pages(
+        path(portal), pages, **{"translator": "recording", **options}
+    )
+
+
+def test_only_the_named_pages_are_translated(site, recording):
+    outcome = run(site, ["/en/page-0"])
+    assert outcome["translated"] == {"/en/page-0": ["fr"]}
+    assert translated.block(french(site, 0), "a")["title"] == "fr~Card 0"
+    assert french(site, 1) is None  # stale, and left for the sweep
+    assert all("Card 1" not in text for text in recording.texts())
+
+
+def test_the_named_translator_is_used_not_the_site_s(site, recording):
+    run(site, ["/en/page-0"])
+    assert recording.calls
+    assert api.portal.get_registry_record(
+        "collective.blockpagetranslator.translator"
+    ) == "stub"
+    fr = french(site, 0)
+    assert fr.title == "fr~Page 0"
+    assert translated.block(fr, "a")["@translation"]["by"] == "machine"
+
+
+def test_a_page_the_stub_translated_is_translated_again(site, recording):
+    sweep.sweep(path(site))
+    assert translated.block(french(site, 0), "a")["title"] == "[fr] Card 0"
+    run(site, ["/en/page-0"])
+    assert translated.block(french(site, 0), "a")["title"] == "fr~Card 0"
+
+
+def test_the_stub_s_sweep_leaves_the_result_alone(site, recording):
+    run(site, ["/en/page-0"])
+    sweep.sweep(path(site))
+    assert translated.block(french(site, 0), "a")["title"] == "fr~Card 0"
+
+
+def test_a_block_a_person_rewrote_is_still_theirs(site, recording):
+    sweep.sweep(path(site))
+    fr = french(site, 0)
+    mine = translated.block(fr, "a")
+    mine.update(
+        title="Ma carte",
+        searchableText='<div data-field="title">Ma carte</div>',
+    )
+    mine["@translation"] = {**mine["@translation"], "by": "manual"}
+    fr.blocks = dict(fr.blocks)
+    transaction.commit()
+    run(site, ["/en/page-0"])
+    assert translated.block(french(site, 0), "a")["title"] == "Ma carte"
+    assert all("Card 0" not in text for text in recording.texts())
+
+
+def test_over_the_cap_nothing_is_sent(site, recording):
+    with pytest.raises(translate_pages.Refused, match="characters"):
+        run(site, ["/en/page-0", "/en/page-1"], max_characters=10)
+    assert recording.calls == []
+    assert french(site, 0) is None
+
+
+def test_the_characters_sent_and_their_cost_are_reported(site, recording):
+    outcome = run(site, ["/en/page-0", "/en/page-1"])
+    sent = sum(len(text) for text in recording.texts())
+    assert outcome["characters"] == sent > 0
+    assert outcome["cost"] == pytest.approx(
+        sent * translate_pages.COST_PER_MILLION_CHARACTERS / 1_000_000
+    )
+
+
+def test_one_language_can_be_named(site, recording):
+    api.portal.set_registry_record(
+        "collective.blockpagetranslator.machine_languages", ["fr", "de"]
+    )
+    transaction.commit()
+    outcome = run(site, ["/en/page-0"], language="fr")
+    assert outcome["translated"] == {"/en/page-0": ["fr"]}
+    assert {target for _, _, target in recording.calls} == {"fr"}
+    transaction.begin()
+    assert not ITranslationManager(site["en"]["page-0"]).has_translation("de")
+
+
+def test_a_language_people_translate_is_refused(site, recording):
+    # German is translated by people on this site (conftest).
+    with pytest.raises(translate_pages.Refused, match="de"):
+        run(site, ["/en/page-0"], language="de")
+    assert recording.calls == []
+
+
+def test_a_page_that_is_not_a_source_is_refused_before_anything_is_sent(
+    site, recording
+):
+    for wrong in ("/en/no-such-page", "/fr"):
+        with pytest.raises(translate_pages.Refused, match=wrong):
+            run(site, ["/en/page-0", wrong])
+    assert recording.calls == []
+    assert french(site, 0) is None
+
+
+def test_an_unknown_translator_is_refused(site):
+    with pytest.raises(translate_pages.Refused, match="nonesuch"):
+        run(site, ["/en/page-0"], translator="nonesuch")
+
+
+def test_a_language_that_fails_is_reported_and_the_rest_written(site, monkeypatch):
+    def failing(htmls, source, target):
+        if any("Card 1" in html for html in htmls):
+            raise translators.TranslatorError("refused")
+        return [f"{target}~{html}" for html in htmls]
+
+    monkeypatch.setitem(translators.TRANSLATORS, "recording", failing)
+    outcome = run(site, ["/en/page-0", "/en/page-1"])
+    assert outcome["translated"] == {"/en/page-0": ["fr"]}
+    assert outcome["failed"] == {"/en/page-1": ["fr"]}
+    assert french(site, 1) is None
+
+
+def test_not_while_a_sweep_holds_the_site(site, recording):
+    # The site's stub sweep could write over the result.
+    sweep.claim(site, now=time.time())
+    transaction.commit()
+    with pytest.raises(translate_pages.Refused, match="sweep"):
+        run(site, ["/en/page-0"])
+    assert recording.calls == []
+
+
+def test_the_site_is_free_for_the_sweep_after(site, recording):
+    run(site, ["/en/page-0"])
+    assert sweep.batch(path(site), seconds=10)["remaining"] == []
+
+
+@pytest.fixture
+def google(monkeypatch):
+    monkeypatch.delenv(translators.GOOGLE_URL_SETTING, raising=False)
+    monkeypatch.setattr(translators, "wait", lambda seconds: None)
+    with FakeGoogle() as fake:
+        monkeypatch.setattr(translators, "GOOGLE_URL", fake.url)
+        yield fake
+
+
+def test_google_uses_the_site_s_key(site, google):
+    api.portal.set_registry_record("plone.google_translation_key", "site-key")
+    transaction.commit()
+    run(site, ["/en/page-0"], translator="google")
+    assert google.requests
+    assert {r["headers"]["X-Goog-Api-Key"] for r in google.requests} == {"site-key"}
+    assert translated.block(french(site, 0), "a")["title"] == "fr:Card 0"
+
+
+def test_google_with_no_key_is_refused_before_anything_is_sent(site, google):
+    with pytest.raises(translate_pages.Refused, match="plone.google_translation_key"):
+        run(site, ["/en/page-0"], translator="google")
+    assert google.requests == []
+
+
+def test_the_command_s_options():
+    options = translate_pages.parse([
+        "zope.conf",
+        "/lecc",
+        "/en/a",
+        "/en/b",
+        "--translator",
+        "google",
+    ])
+    assert options.zope_conf == "zope.conf"
+    assert options.site == "/lecc"
+    assert options.pages == ["/en/a", "/en/b"]
+    assert options.translator == "google"
+    assert options.language is None
+    assert options.max_characters == translate_pages.MAX_CHARACTERS
