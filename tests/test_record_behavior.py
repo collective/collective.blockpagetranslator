@@ -36,8 +36,9 @@ def test_the_record_is_a_hidden_field_of_the_translation(multilingual):
     translate.translate_item(en, stub)
     fr = translate.translation_of(en, "fr")
     assert fr.title == "FR About"
-    assert set(fr.machine_translation) == {"title"}
+    assert set(fr.machine_translation) == {"title", "source_uid"}
     assert set(fr.machine_translation["title"]) == {"source", "written"}
+    assert fr.machine_translation["source_uid"] == en.UID()
 
 
 def test_a_type_without_the_record_is_refused(multilingual):

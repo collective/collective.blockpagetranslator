@@ -1,0 +1,1 @@
+A translation records its source's uid, and a translation whose group has lost its source (an import that left the catalog's translation group wrong) is linked to it again and logged, instead of being deleted and made again every sweep round.

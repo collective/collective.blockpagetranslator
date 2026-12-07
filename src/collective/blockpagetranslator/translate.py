@@ -47,6 +47,7 @@ from Acquisition import aq_inner
 from Acquisition import aq_parent
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator.behaviors import FIELD
+from collective.blockpagetranslator.behaviors import SOURCE_UID
 from collective.blockpagetranslator.behaviors import IMachineTranslation
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.settings import machine_languages
@@ -587,6 +588,9 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
             "source": planned.fingerprints[key],
             "written": block_html.fingerprint(_field_html(name, value)),
         }
+    # Its source, by uid: what tells a source that is gone from a group the
+    # catalog has lost it from (follow.remove_orphans).
+    record[SOURCE_UID] = IUUID(source)
     setattr(translation, FIELD, record)
     translation.reindexObject()
     return {"translated": sorted(accepted), "refused": sorted(refused)}
