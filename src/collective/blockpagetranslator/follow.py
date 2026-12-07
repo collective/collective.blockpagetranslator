@@ -42,6 +42,9 @@ def out_of_date(source, language: str) -> bool:
     translation = translate._translation(source, language, create=False)
     if translation is None:
         return True
+    if translate.made_by_hand(translation):
+        # A person's, where they put it: never written or moved.
+        return False
     if translate.misplaced(source, translation, language):
         return True
     if _has_blocks_of_its_own(translation):
@@ -62,19 +65,6 @@ def _has_blocks_of_its_own(translation) -> bool:
         for _, block in translate._all_blocks(
             getattr(translation, "blocks", None) or {}
         )
-    )
-
-
-def _was_a_translation(obj) -> bool:
-    """Something machine translation or a person's Translate wrote: a block
-    copied from another (`@canonical`), or a page field machine translation
-    recorded."""
-    record = translate._record(obj)
-    if any(name in record for name in translate.PAGE_FIELDS):
-        return True
-    return any(
-        isinstance(block, dict) and block.get("@canonical")
-        for _, block in translate._all_blocks(getattr(obj, "blocks", None) or {})
     )
 
 
@@ -147,7 +137,7 @@ def remove_orphans(site) -> dict[str, list[str]]:
                 continue
             if ITranslationManager(obj).has_translation(default):
                 continue
-            if not _was_a_translation(obj):
+            if translate.made_by_hand(obj):
                 continue
             where = "/".join(obj.getPhysicalPath()[depth:])
             source = _recorded_source(obj, default)
