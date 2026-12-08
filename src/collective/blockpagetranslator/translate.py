@@ -268,8 +268,11 @@ def translation_of(source, language: str):
 
 
 def _translation(source, language: str, create: bool):
-    """`source`'s translation into `language`. One made here takes the
-    source's workflow state."""
+    """`source`'s translation into `language`. One made here starts with the
+    source's publishing dates and takes its workflow state: add_translation
+    copies only language-independent fields, and the transition sets no date
+    (only plone.restapi's @workflow does). After that the dates are the
+    translation's own."""
     manager = ITranslationManager(source)
     if manager.has_translation(language):
         return manager.get_translation(language)
@@ -282,6 +285,9 @@ def _translation(source, language: str, create: bool):
     manager.add_translation(language)
     # Got again: registering it may have renamed it (ids.py).
     translation = manager.get_translation(language)
+    translation.effective_date = source.effective_date
+    translation.expiration_date = source.expiration_date
+    translation.reindexObject()
     state = api.content.get_state(source, default=None)
     if state is not None and api.content.get_state(translation, default=None) != state:
         api.content.transition(translation, to_state=state)
