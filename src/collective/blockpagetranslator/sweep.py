@@ -18,6 +18,7 @@ shell, for a new language.
 """
 
 from collective.blockpagetranslator import follow
+from collective.blockpagetranslator import keepalive
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.translate import is_source
@@ -95,7 +96,8 @@ def release(site, by: str = "") -> None:
 
 class Lease:
     """The site's claim for as long as it is held: renewed from a thread of
-    its own every third of CLAIM_SECONDS."""
+    its own every third of CLAIM_SECONDS. While it is held, the web server is
+    kept up, if the site asks (keepalive.py)."""
 
     def __init__(self, site_path: str):
         self.site_path = site_path
@@ -103,8 +105,12 @@ class Lease:
         self._stopping = threading.Event()
         self._renewing: threading.Thread | None = None
         self._lost: LostClaim | None = None
+        self._keepalive: keepalive.KeepAlive | None = None
 
     def acquire(self) -> bool:
+        # Read before the claim is taken: a setting that can't be used fails
+        # with no claim left behind.
+        alive = keepalive.from_environ()
         if not in_site(
             self.site_path, lambda site: claim(site, time.time(), self.by), commit=True
         ):
@@ -113,6 +119,9 @@ class Lease:
             target=self._renew, name="blockpagetranslator-claim", daemon=True
         )
         self._renewing.start()
+        if alive is not None:
+            alive.start()
+            self._keepalive = alive
         return True
 
     def _renew(self) -> None:
@@ -129,6 +138,8 @@ class Lease:
                 return
 
     def release(self) -> None:
+        if self._keepalive is not None:
+            self._keepalive.stop()
         self._stopping.set()
         self._renewing.join()
         in_site(self.site_path, lambda site: release(site, self.by), commit=True)

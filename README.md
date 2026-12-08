@@ -125,6 +125,25 @@ zconsole script start Zope too. In a process without it, nothing is
 translated on save either: a script's saves are left to the web servers'
 timers.
 
+### Keeping the web server up while it translates
+
+A host that stops an idle web server (no requests for a while) can stop it in
+the middle of a sweep: the sweep is a thread in the server, not a request.
+While a batch runs, or a script holds the site, the server can request a URL
+of your choosing every so often, which the host counts as traffic:
+
+- `BLOCKPAGETRANSLATOR_KEEPALIVE_URL`: the URL to request (http or https).
+  Unset: nothing is requested.
+- `BLOCKPAGETRANSLATOR_KEEPALIVE_HEADERS`: headers to send, as a JSON object,
+  for example to reach this very server where several serve the site behind
+  one address: `{"x-instance-id": "server-2"}`.
+- `BLOCKPAGETRANSLATOR_KEEPALIVE_SECONDS`: how often, 60 by default.
+
+The URL must go through whatever counts the traffic: a request a server sends
+to itself directly is not seen by a load balancer in front of it. A setting
+that can't be used fails when the claim is taken; a request that fails is
+logged as an error, and the work goes on.
+
 Writes happen one at a time on purpose: every page's write touches the
 catalog's shared indexes, so writers side by side conflict. A write that meets
 a conflict runs again after a short random wait.
