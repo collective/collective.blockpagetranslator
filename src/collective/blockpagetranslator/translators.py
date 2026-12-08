@@ -58,6 +58,9 @@ def stub(htmls: list[str], source: str, target: str) -> list[str]:
     return mark(htmls, f"[{target}] ")
 
 
+stub.free = True  # budget.py: never counted or capped
+
+
 # Google Cloud Translation Basic (v2). The URL can be set for a process, so a
 # Plone started for end-to-end tests uses fake_google.py instead.
 GOOGLE_URL = "https://translation.googleapis.com/language/translate/v2"

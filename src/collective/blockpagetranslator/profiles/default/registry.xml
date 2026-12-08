@@ -19,4 +19,14 @@
     </field>
     <value></value>
   </record>
+  <!-- At most this many characters a calendar month sent to a translator
+       that costs (any but the stub), counted in the site (budget.py).
+       Empty: no cap. -->
+  <record name="collective.blockpagetranslator.monthly_characters">
+    <field type="plone.registry.field.Int">
+      <title>Characters a month</title>
+      <required>False</required>
+    </field>
+    <value />
+  </record>
 </registry>

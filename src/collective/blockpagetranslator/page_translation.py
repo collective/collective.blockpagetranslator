@@ -26,6 +26,7 @@ from AccessControl.SecurityManagement import getSecurityManager
 from AccessControl.SecurityManagement import newSecurityManager
 from AccessControl.SecurityManagement import setSecurityManager
 from AccessControl.SpecialUsers import system as system_user
+from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.settings import machine_languages
@@ -187,6 +188,23 @@ def _translate_all(
     return results
 
 
+def _spend(site_path: str, uid: str, translate_text, planned: dict) -> bool:
+    """Count what is about to be sent against the site's monthly budget
+    (budget.py); False, and logged, when it would pass the cap."""
+    characters = sum(len(html) for plan in planned.values() for _, html in plan.texts)
+    if not characters or budget.is_free(translate_text):
+        return True
+    if in_site(site_path, lambda site: budget.spend(site, characters), commit=True):
+        return True
+    logger.warning(
+        "not translating %s: its %d characters would pass the month's %s",
+        uid,
+        characters,
+        budget.SETTING,
+    )
+    return False
+
+
 def translate_page(
     site_path: str,
     uid: str,
@@ -210,6 +228,8 @@ def translate_page(
         site_path, uid, translate_text, languages, again
     )
     if not planned:
+        return {}
+    if not _spend(site_path, uid, translate_text, planned):
         return {}
     results = _translate_all(translate_text, source, planned, uid, deadline)
     if not results or time.monotonic() > deadline:

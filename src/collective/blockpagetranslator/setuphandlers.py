@@ -2,7 +2,12 @@
 whose pages have blocks: a translation is of its source's type, and machine
 translation writes the record into it."""
 
+from collective.blockpagetranslator import budget
 from plone import api
+from plone.registry import field
+from plone.registry import Record
+from plone.registry.interfaces import IRegistry
+from zope.component import getUtility
 
 
 BEHAVIOR = "collective.blockpagetranslator.machine_translation"
@@ -19,3 +24,14 @@ def add_record_behavior(context) -> None:
             # As the types control panel changes it, so the type's schema
             # is read again.
             fti.manage_changeProperties(behaviors=(*behaviors, BEHAVIOR))
+
+
+def add_budget_record(context) -> None:
+    """The 1001 → 1002 upgrade: the monthly budget's record (budget.py),
+    empty. Only it: importing the registry again would empty the site's
+    translator and languages."""
+    registry = getUtility(IRegistry)
+    if budget.SETTING not in registry:
+        registry.records[budget.SETTING] = Record(
+            field.Int(title="Characters a month", required=False)
+        )

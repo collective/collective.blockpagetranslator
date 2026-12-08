@@ -16,6 +16,7 @@ claim is held for the run, so its timers don't write over the result. A dry
 run only counts: it needs no key, and sends and writes nothing.
 """
 
+from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import settings
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate
@@ -53,26 +54,49 @@ def _source(site, site_path: str, page_path: str):
     return page
 
 
+def _translator(name: str, dry_run: bool):
+    """The translator `name`; None for a dry run with no key."""
+    try:
+        return settings.by_name(name)
+    except KeyError as error:
+        raise Refused(f"no translator {error.args[0]}") from None
+    except settings.NoKey as error:
+        if not dry_run:
+            raise Refused(f"{name}: {error}") from None
+        return None
+
+
+def _languages(language: str | None) -> list[str]:
+    default = api.portal.get_registry_record("plone.default_language")
+    machine = [code for code in settings.machine_languages() if code != default]
+    if language is not None and language not in machine:
+        raise Refused(
+            f"{language} is not a machine language of this site: one of {machine}"
+        )
+    return [language] if language is not None else machine
+
+
+def _within_limits(translate_text, characters, max_characters, left) -> None:
+    if characters > max_characters:
+        raise Refused(
+            f"{characters} characters to send, over the cap of "
+            f"{max_characters} (--max-characters)"
+        )
+    if left is not None and not budget.is_free(translate_text) and characters > left:
+        raise Refused(
+            f"{characters} characters to send, over the {left} left this "
+            f"month ({budget.SETTING})"
+        )
+
+
 def _check(site_path, pages, translator, language, max_characters, dry_run):
-    """The translator, the languages, each page's uid and characters to send.
-    A dry run only reads: it needs no key, isn't capped and takes no claim."""
+    """The translator, the languages, each page's uid and characters to send,
+    and the month's budget left. A dry run only reads: it needs no key, isn't
+    capped and takes no claim."""
 
     def check(site):
-        try:
-            translate_text = settings.by_name(translator)
-        except KeyError as error:
-            raise Refused(f"no translator {error.args[0]}") from None
-        except settings.NoKey as error:
-            if not dry_run:
-                raise Refused(f"{translator}: {error}") from None
-            translate_text = None
-        default = api.portal.get_registry_record("plone.default_language")
-        machine = [code for code in settings.machine_languages() if code != default]
-        if language is not None and language not in machine:
-            raise Refused(
-                f"{language} is not a machine language of this site: one of {machine}"
-            )
-        languages = [language] if language is not None else machine
+        translate_text = _translator(translator, dry_run)
+        languages = _languages(language)
         uids, sizes = [], {}
         for page_path in pages:
             page = _source(site, site_path, page_path)
@@ -82,17 +106,12 @@ def _check(site_path, pages, translator, language, max_characters, dry_run):
                 for _, html in translate.plan(page, code, again=True).texts
             )
             uids.append(IUUID(page))
-        characters = sum(sizes.values())
-        if dry_run:
-            return translate_text, languages, uids, sizes
-        if characters > max_characters:
-            raise Refused(
-                f"{characters} characters to send, over the cap of "
-                f"{max_characters} (--max-characters)"
-            )
-        if not sweep.claim(site, time.time()):
-            raise Refused("a sweep is translating this site: try again shortly")
-        return translate_text, languages, uids, sizes
+        left = budget.left(site)
+        if not dry_run:
+            _within_limits(translate_text, sum(sizes.values()), max_characters, left)
+            if not sweep.claim(site, time.time()):
+                raise Refused("a sweep is translating this site: try again shortly")
+        return translate_text, languages, uids, sizes, left
 
     return in_site(site_path, check, commit=not dry_run)
 
@@ -120,13 +139,14 @@ def translate_pages(
     """Translate `pages` (paths in the site) with `translator`. Returns
     `{"translated": {page: [languages]}, "failed": {page: [languages]},
     "pages": {page: characters}, "characters": n, "cost": dollars,
-    "over_cap": bool}`; raises Refused, with nothing sent, when it can't be
+    "over_cap": bool, "left": this month's budget before the run, or None}`;
+    raises Refused, with nothing sent, when it can't be
     done as asked. `dry_run`: only the counts, nothing sent or written."""
-    translate_text, languages, uids, sizes = _check(
+    translate_text, languages, uids, sizes, left = _check(
         site_path, pages, translator, language, max_characters, dry_run
     )
     if dry_run:
-        return _outcome(sizes, max_characters, translated={}, failed={})
+        return _outcome(sizes, max_characters, translated={}, failed={}, left=left)
     translated, failed = {}, {}
     try:
         for page_path, uid in zip(pages, uids, strict=True):
@@ -147,7 +167,9 @@ def translate_pages(
                 failed[page_path] = missed
     finally:
         in_site(site_path, sweep.release, commit=True)
-    return _outcome(sizes, max_characters, translated=translated, failed=failed)
+    return _outcome(
+        sizes, max_characters, translated=translated, failed=failed, left=left
+    )
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -203,10 +225,15 @@ def main(argv: list[str] = sys.argv) -> int:
         print(f"{characters:>9} characters  {page}")
     if options.dry_run:
         cap = "over" if outcome["over_cap"] else "within"
+        left = (
+            "no monthly budget"
+            if outcome["left"] is None
+            else f"{outcome['left']} left this month"
+        )
         print(
             f"dry run, nothing sent: {outcome['characters']} characters, "
             f"about USD {outcome['cost']:.2f}, {cap} the cap of "
-            f"{options.max_characters}"
+            f"{options.max_characters}; {left}"
         )
         return 0
     for page, languages in outcome["translated"].items():

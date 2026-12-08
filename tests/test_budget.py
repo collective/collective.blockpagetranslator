@@ -193,3 +193,18 @@ def test_a_dry_run_says_what_is_left(site, recording):
         path(site), ["/en/page-0"], translator="test", dry_run=True
     )
     assert dry["left"] == page_size(site) * 2
+
+
+def test_the_upgrade_adds_the_cap_and_keeps_the_site_s_settings(site):
+    # A site installed before the cap (staging's /lecc): re-importing the
+    # registry would empty its translator and languages too.
+    from collective.blockpagetranslator import setuphandlers
+    from plone.registry.interfaces import IRegistry
+    from zope.component import getUtility
+
+    registry = getUtility(IRegistry)
+    del registry.records[CAP]
+    setuphandlers.add_budget_record(None)
+    assert registry[CAP] is None
+    assert registry["collective.blockpagetranslator.translator"] == "test"
+    assert registry["collective.blockpagetranslator.machine_languages"] == ["fr"]

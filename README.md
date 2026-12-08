@@ -101,6 +101,12 @@ Its settings are in the site's registry:
 - `collective.blockpagetranslator.machine_languages`: the languages pages are
   machine-translated into, from the site's default language. A language not
   listed is translated by people, or not at all.
+- `collective.blockpagetranslator.monthly_characters`: at most this many
+  characters a calendar month (UTC) sent to a translator that costs (any but
+  the stub), counted in the site before each send. At the cap nothing more
+  is sent, by a save, the sweep or `translate-pages`, until the next month or
+  a higher cap; the log says why. Empty: no cap. A site installed before it
+  gets it from the 1002 upgrade.
 
 For tests, `collective.blockpagetranslator.fake_google` stands in for
 Google's endpoint (`python -m collective.blockpagetranslator.fake_google
@@ -117,7 +123,8 @@ Translation happens in the web servers, with no background queue:
   translator that fails or is slow never fails the save, and what isn't done
   is left stale for the sweep.
 - **The sweep.** A timer in each web server translates stale pages, one at a
-  time, every `BLOCKPAGETRANSLATOR_SWEEP_SECONDS`. A claim on the site keeps
+  time, every `BLOCKPAGETRANSLATOR_SWEEP_SECONDS`; a page has up to a minute
+  of its own, however much of the batch is left. A claim on the site keeps
   it to one web server at a time; a page changed in the last 30 seconds is
   left to its save. `translate-all <zope.conf> <site path>` runs the same
   sweep from a shell, to fill a new language.
