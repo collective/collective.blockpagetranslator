@@ -1,16 +1,20 @@
 """A form's options in a translation (#644, decision 6, option b).
 
-A form block (collective.volto.formsupport's) keeps its questions in
-`subblocks`. A choice question's options are either a plain list
-(`input_values`: each option is both what people read and what the form
-submits) or label/value pairs (`set_values` on, `display_values`: the value
-is language independent, and not in the search text).
+A form block keeps its questions in `subblocks`. A choice question's options
+are either a plain list (`input_values`: each option is both what people read
+and what the form submits) or label/value pairs (`set_values` on,
+`display_values`: the value is language independent, and not in the search
+text).
 
 Translated, a plain list would submit French: answers split by language, and
-a rule waiting on "Yes" stops matching. So the translation turns it into
-label/value pairs: the translated words are the labels, the source's options
-the submitted values. Answers and rules are then the same in every language,
-and no existing form has to be converted by hand.
+a rule waiting on "Yes" stops matching. The block's search text says what to
+do instead, with no schema: a guide,
+`<div data-values="…/input_values" data-labels="…/display_values"
+data-switch="…/set_values"></div>`, says that list's words are values. The
+translation keeps the source's list, writes `{label, value}` pairs to
+`data-labels` (the translated words the labels, the source's the values),
+and turns `data-switch` on. Answers and rules are then the same in every
+language, and no existing form has to be converted by hand.
 """
 
 from collective.blockpagetranslator import translate
@@ -23,6 +27,7 @@ from plone.app.testing import TEST_USER_ID
 from zope.interface import alsoProvides
 
 import pytest
+import re
 import translated
 
 
@@ -65,6 +70,9 @@ def form():
             '<div data-field="subblocks/0/label">Can we call you?</div>'
             '<div data-field="subblocks/0/input_values/0">Yes</div>'
             '<div data-field="subblocks/0/input_values/1">No</div>'
+            '<div data-values="subblocks/0/input_values"'
+            ' data-labels="subblocks/0/display_values"'
+            ' data-switch="subblocks/0/set_values"></div>'
             '<div data-field="subblocks/1/label">Phone</div>'
             '<div data-field="subblocks/2/label">Region</div>'
             '<div data-field="subblocks/2/display_values/0/label">The far west</div>'
@@ -112,6 +120,30 @@ def test_a_plain_list_submits_the_source_s_options(page):
     assert call["input_values"] == ["Yes", "No"]
 
 
+def test_a_list_whose_words_come_back_the_same_is_converted_too(page):
+    # "OK" is French too: every translation of a form has the same shape.
+    translate.translate_item(page, lambda htmls, source, target: list(htmls))
+    call = questions(page)["call"]
+    assert call["set_values"] is True
+    assert call["display_values"] == [
+        {"label": "Yes", "value": "Yes"},
+        {"label": "No", "value": "No"},
+    ]
+
+
+def test_without_the_guide_a_plain_list_is_translated_as_any_words(page):
+    # Nothing but the guide says a list is values: the package knows no forms.
+    block = form()
+    block["searchableText"] = re.sub(
+        r"<div data-values=[^>]*></div>", "", block["searchableText"]
+    )
+    page.blocks = {**page.blocks, "f": block}
+    translate.translate_item(page, fake)
+    call = questions(page)["call"]
+    assert call["input_values"] == ["FR Yes", "FR No"]
+    assert "set_values" not in call
+
+
 def test_the_question_s_own_words_are_still_translated(page):
     translate.translate_item(page, fake)
     assert questions(page)["call"]["label"] == "FR Can we call you?"
@@ -151,9 +183,11 @@ def test_a_form_kept_from_an_earlier_translation_still_submits_the_source_s(page
     ]
 
 
-def test_a_rule_names_its_question_as_the_translation_has_it(page):
-    # The questions are a list with ids, so each takes an id of its own in the
-    # translation: a rule naming the source's id would name no question.
+def test_each_question_keeps_its_id(page):
+    # Rules name the question they read, and formsupport files answers, by
+    # its id: kept, both hold in every language. A translation is a page of
+    # its own, so its ids needn't differ from the source's.
     translate.translate_item(page, fake)
     found = questions(page)
-    assert found["phone"]["rules"][0]["question"] == found["call"]["field_id"]
+    assert [q["field_id"] for q in found.values()] == ["call", "phone", "region"]
+    assert found["phone"]["rules"][0]["question"] == "call"

@@ -257,3 +257,37 @@ def test_a_list_with_no_id_field_fails_loudly():
 
 def test_plain_words_name_no_container():
     assert block_html.guide("Plain words") == []
+
+
+VALUES = (
+    '<div data-field="q/options/0">Yes</div>'
+    '<div data-values="q/options" data-labels="q/labelled"'
+    ' data-switch="q/labelled_on"></div>'
+)
+
+
+def test_a_values_guide_names_the_list_its_labels_and_its_switch():
+    assert block_html.values(VALUES) == [
+        block_html.Values(["q", "options"], ["q", "labelled"], ["q", "labelled_on"])
+    ]
+
+
+def test_a_values_guide_needs_no_switch():
+    assert block_html.values(
+        '<div data-values="options" data-labels="labelled"></div>'
+    ) == [block_html.Values(["options"], ["labelled"], None)]
+
+
+def test_a_values_guide_is_neither_a_field_nor_a_container_nor_sent():
+    assert [p.path for p in block_html.pieces(VALUES)] == [["q", "options", "0"]]
+    assert block_html.guide(VALUES) == []
+    assert block_html.fields_html(VALUES) == '<div data-field="q/options/0">Yes</div>'
+
+
+def test_a_values_guide_with_no_labels_fails_loudly():
+    with pytest.raises(ValueError):
+        block_html.values('<div data-values="options"></div>')
+
+
+def test_plain_words_name_no_values():
+    assert block_html.values("Plain words") == []
