@@ -1,0 +1,1 @@
+A sweep keeps the site's claim for as long as it runs: its holder renews it from a thread of its own, so a batch longer than CLAIM_SECONDS no longer lets another web server sweep beside it. `sweep.held(site_path, wait=...)` holds the claim for a script that changes the site (an import), waiting for a sweep's batch to end, so no sweep writes beside its transaction.
