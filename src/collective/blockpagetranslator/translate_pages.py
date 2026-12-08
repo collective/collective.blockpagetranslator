@@ -12,8 +12,10 @@ sweep finds it up to date, until its source changes.
 
 Everything is checked before anything is sent: the translator (Google's key),
 the language, the pages, and the characters, against a cap. The site's sweep
-claim is held for the run, so its timers don't write over the result. A dry
-run only counts: it needs no key, and sends and writes nothing.
+claim is held for the whole run (`sweep.held`: renewed, and the web server
+kept up if the site asks), so its timers don't write over the result. A dry
+run only counts: it needs no key, takes no claim, and sends and writes
+nothing.
 """
 
 from collective.blockpagetranslator import budget
@@ -91,8 +93,8 @@ def _within_limits(translate_text, characters, max_characters, left) -> None:
 
 def _check(site_path, pages, translator, language, max_characters, dry_run):
     """The translator, the languages, each page's uid and characters to send,
-    and the month's budget left. A dry run only reads: it needs no key, isn't
-    capped and takes no claim."""
+    and the month's budget left. Only reads. A dry run needs no key and isn't
+    capped."""
 
     def check(site):
         translate_text = _translator(translator, dry_run)
@@ -109,11 +111,9 @@ def _check(site_path, pages, translator, language, max_characters, dry_run):
         left = budget.left(site)
         if not dry_run:
             _within_limits(translate_text, sum(sizes.values()), max_characters, left)
-            if not sweep.claim(site, time.time()):
-                raise Refused("a sweep is translating this site: try again shortly")
         return translate_text, languages, uids, sizes, left
 
-    return in_site(site_path, check, commit=not dry_run)
+    return in_site(site_path, check, commit=False)
 
 
 def _outcome(sizes: dict, max_characters: int, **more) -> dict:
@@ -149,24 +149,25 @@ def translate_pages(
         return _outcome(sizes, max_characters, translated={}, failed={}, left=left)
     translated, failed = {}, {}
     try:
-        for page_path, uid in zip(pages, uids, strict=True):
-            reports = translate_page(
-                site_path,
-                uid,
-                deadline=time.monotonic() + PAGE_SECONDS,
-                retry=True,
-                translate_text=translate_text,
-                languages=languages,
-                again=True,
-            )
-            done = [code for code in languages if code in reports]
-            missed = [code for code in languages if code not in reports]
-            if done:
-                translated[page_path] = done
-            if missed:
-                failed[page_path] = missed
-    finally:
-        in_site(site_path, sweep.release, commit=True)
+        with sweep.held(site_path):
+            for page_path, uid in zip(pages, uids, strict=True):
+                reports = translate_page(
+                    site_path,
+                    uid,
+                    deadline=time.monotonic() + PAGE_SECONDS,
+                    retry=True,
+                    translate_text=translate_text,
+                    languages=languages,
+                    again=True,
+                )
+                done = [code for code in languages if code in reports]
+                missed = [code for code in languages if code not in reports]
+                if done:
+                    translated[page_path] = done
+                if missed:
+                    failed[page_path] = missed
+    except sweep.SiteBusy:
+        raise Refused("a sweep is translating this site: try again shortly") from None
     return _outcome(
         sizes, max_characters, translated=translated, failed=failed, left=left
     )

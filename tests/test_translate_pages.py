@@ -9,10 +9,14 @@ characters are counted before anything is sent, and a run over the cap
 sends nothing.
 """
 
+from collective.blockpagetranslator import keepalive
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate_pages
 from collective.blockpagetranslator import translators
 from collective.blockpagetranslator.fake_google import FakeGoogle
+from collective.blockpagetranslator.page_translation import in_site
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer
 from plone import api
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
 from plone.app.multilingual.interfaces import ITranslationManager
@@ -21,6 +25,7 @@ from plone.app.testing import TEST_USER_ID
 from zope.interface import alsoProvides
 
 import pytest
+import threading
 import time
 import transaction
 import translated
@@ -216,6 +221,85 @@ def test_not_while_a_sweep_holds_the_site(site, recording):
 def test_the_site_is_free_for_the_sweep_after(site, recording):
     run(site, ["/en/page-0"])
     assert sweep.batch(path(site), seconds=10)["remaining"] == []
+
+
+def wait_for(condition, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.05)
+
+
+def a_sweep_could_claim(portal):
+    return in_site(
+        path(portal), lambda site: sweep.claim(site, time.time(), "timer"), commit=True
+    )
+
+
+def test_a_run_longer_than_a_claim_keeps_it(site, monkeypatch):
+    # Seven long pages into Google take longer than a claim lasts: a sweep
+    # mustn't take the site over half-way and write over the result.
+    monkeypatch.setattr(sweep, "CLAIM_SECONDS", 0.6)
+    claimed_during = []
+
+    def slow(htmls, source, target):
+        time.sleep(1.0)
+        claimed_during.append(a_sweep_could_claim(site))
+        return translators.mark(htmls, f"{target}~")
+
+    monkeypatch.setitem(translators.TRANSLATORS, "recording", slow)
+    outcome = run(site, ["/en/page-0", "/en/page-1"])
+    assert outcome["translated"] == {"/en/page-0": ["fr"], "/en/page-1": ["fr"]}
+    assert claimed_during == [False, False]
+
+
+@pytest.fixture
+def kept_up(monkeypatch):
+    """A web server for the keep-alive to request: the paths it was asked."""
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv(
+        keepalive.URL, f"http://127.0.0.1:{httpd.server_address[1]}/ping"
+    )
+    monkeypatch.setenv(keepalive.SECONDS, "0.1")
+    yield seen
+    httpd.shutdown()
+    thread.join()
+
+
+def test_the_web_server_is_kept_up_while_it_runs(site, monkeypatch, kept_up):
+    # Fly stops an idle API machine: the run is a shell, not a request.
+    requested_during = []
+
+    def waiting(htmls, source, target):
+        wait_for(lambda: len(kept_up) >= 2)
+        requested_during.append(len(kept_up))
+        return translators.mark(htmls, f"{target}~")
+
+    monkeypatch.setitem(translators.TRANSLATORS, "recording", waiting)
+    run(site, ["/en/page-0"])
+    assert requested_during and requested_during[0] >= 2
+    after = len(kept_up)
+    time.sleep(0.3)
+    assert len(kept_up) == after
+
+
+def test_a_dry_run_keeps_nothing_up(site, recording, kept_up):
+    run(site, ["/en/page-0"], dry_run=True)
+    time.sleep(0.3)
+    assert kept_up == []
 
 
 @pytest.fixture
