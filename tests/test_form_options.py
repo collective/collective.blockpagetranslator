@@ -8,13 +8,13 @@ text).
 
 Translated, a plain list would submit French: answers split by language, and
 a rule waiting on "Yes" stops matching. The block's search text says what to
-do instead, with no schema: a guide,
-`<div data-values="…/input_values" data-labels="…/display_values"
-data-switch="…/set_values"></div>`, says that list's words are values. The
-translation keeps the source's list, writes `{label, value}` pairs to
-`data-labels` (the translated words the labels, the source's the values),
-and turns `data-switch` on. Answers and rules are then the same in every
-language, and no existing form has to be converted by hand.
+do instead, with no schema, in additional attributes on each word's field:
+`data-labels`, where its translation's labels go, and `data-switch`, a field
+turned on to use them. The translation keeps the source's words as the
+values, writes `{label, value}` pairs to `data-labels` (the translated words
+the labels, the source's the values), and turns `data-switch` on. Answers and
+rules are then the same in every language, and no existing form has to be
+converted by hand.
 """
 
 from collective.blockpagetranslator import translate
@@ -29,6 +29,15 @@ from zope.interface import alsoProvides
 import pytest
 import re
 import translated
+
+
+def option(n, words):
+    """An option's field, with where its labels go and what turns them on."""
+    return (
+        f'<div data-field="subblocks/0/input_values/{n}"'
+        ' data-labels="subblocks/0/display_values"'
+        f' data-switch="subblocks/0/set_values">{words}</div>'
+    )
 
 
 def form():
@@ -68,11 +77,7 @@ def form():
             '<div data-field="title">Tell us</div>'
             '<div data-list="subblocks" data-id-field="field_id"></div>'
             '<div data-field="subblocks/0/label">Can we call you?</div>'
-            '<div data-field="subblocks/0/input_values/0">Yes</div>'
-            '<div data-field="subblocks/0/input_values/1">No</div>'
-            '<div data-values="subblocks/0/input_values"'
-            ' data-labels="subblocks/0/display_values"'
-            ' data-switch="subblocks/0/set_values"></div>'
+            f"{option(0, 'Yes')}{option(1, 'No')}"
             '<div data-field="subblocks/1/label">Phone</div>'
             '<div data-field="subblocks/2/label">Region</div>'
             '<div data-field="subblocks/2/display_values/0/label">The far west</div>'
@@ -131,11 +136,12 @@ def test_a_list_whose_words_come_back_the_same_is_converted_too(page):
     ]
 
 
-def test_without_the_guide_a_plain_list_is_translated_as_any_words(page):
-    # Nothing but the guide says a list is values: the package knows no forms.
+def test_without_the_attributes_a_plain_list_is_translated_as_any_words(page):
+    # Nothing but the attributes says the words are values: the package knows
+    # no forms.
     block = form()
     block["searchableText"] = re.sub(
-        r"<div data-values=[^>]*></div>", "", block["searchableText"]
+        r' data-(?:labels|switch)="[^"]*"', "", block["searchableText"]
     )
     page.blocks = {**page.blocks, "f": block}
     translate.translate_item(page, fake)

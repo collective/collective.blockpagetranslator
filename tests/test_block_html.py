@@ -259,35 +259,33 @@ def test_plain_words_name_no_container():
     assert block_html.guide("Plain words") == []
 
 
-VALUES = (
-    '<div data-field="q/options/0">Yes</div>'
-    '<div data-values="q/options" data-labels="q/labelled"'
-    ' data-switch="q/labelled_on"></div>'
+LABELLED = (
+    '<div data-field="q/options/0" data-labels="q/labelled"'
+    ' data-switch="q/labelled_on">Yes</div>'
+    '<div data-field="q/title">Can we call?</div>'
 )
 
 
-def test_a_values_guide_names_the_list_its_labels_and_its_switch():
-    assert block_html.values(VALUES) == [
-        block_html.Values(["q", "options"], ["q", "labelled"], ["q", "labelled_on"])
-    ]
+def test_a_field_s_additional_attributes_say_where_its_labels_go_and_their_switch():
+    options, title = block_html.pieces(LABELLED)
+    assert (options.labels, options.switch) == (["q", "labelled"], ["q", "labelled_on"])
+    assert (title.labels, title.switch) == (None, None)
 
 
-def test_a_values_guide_needs_no_switch():
-    assert block_html.values(
-        '<div data-values="options" data-labels="labelled"></div>'
-    ) == [block_html.Values(["options"], ["labelled"], None)]
+def test_labels_need_no_switch():
+    (piece,) = block_html.pieces(
+        '<div data-field="options/0" data-labels="labelled">Yes</div>'
+    )
+    assert (piece.labels, piece.switch) == (["labelled"], None)
 
 
-def test_a_values_guide_is_neither_a_field_nor_a_container_nor_sent():
-    assert [p.path for p in block_html.pieces(VALUES)] == [["q", "options", "0"]]
-    assert block_html.guide(VALUES) == []
-    assert block_html.fields_html(VALUES) == '<div data-field="q/options/0">Yes</div>'
+def test_a_translator_is_sent_the_fields_without_their_additional_attributes():
+    assert block_html.fields_html(LABELLED) == (
+        '<div data-field="q/options/0">Yes</div>'
+        '<div data-field="q/title">Can we call?</div>'
+    )
 
 
-def test_a_values_guide_with_no_labels_fails_loudly():
+def test_a_switch_with_no_labels_fails_loudly():
     with pytest.raises(ValueError):
-        block_html.values('<div data-values="options"></div>')
-
-
-def test_plain_words_name_no_values():
-    assert block_html.values("Plain words") == []
+        block_html.pieces('<div data-field="options/0" data-switch="on">Yes</div>')
