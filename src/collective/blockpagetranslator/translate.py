@@ -42,6 +42,14 @@ The page's own title and description are translated with the blocks. Their
 record is the translation's hidden `machine_translation` field (behaviors.py):
 a field whose text is no longer what was written is a person's, and left
 alone. Only the site's machine-translated languages are made (settings.py).
+
+A translation is made with its source's id, as plone.app.multilingual makes
+it, and its record notes that id. In a language the site lists
+(settings.translated_ids) it is named from its translated title once, when
+its title is first written: so a folder made on the way to one of its items
+is named when it is translated itself, in any order. A later title doesn't
+rename it (its address stays), nor does one a person renamed; the items of a
+folder that keeps ids (ids.py) keep them.
 """
 
 from Acquisition import aq_chain
@@ -49,10 +57,12 @@ from Acquisition import aq_inner
 from Acquisition import aq_parent
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator.behaviors import FIELD
+from collective.blockpagetranslator.behaviors import ID
 from collective.blockpagetranslator.behaviors import SOURCE_UID
 from collective.blockpagetranslator.behaviors import IMachineTranslation
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.settings import machine_languages
+from collective.blockpagetranslator.settings import translated_ids
 from collective.blockpagetranslator.uids import translation_uid
 from collections.abc import Callable
 from copy import deepcopy
@@ -65,8 +75,10 @@ from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.uuid.utils import uuidToObject
 from plone.base.interfaces import ILanguage
+from plone.i18n.normalizer.interfaces import IURLNormalizer
 from plone.restapi.behaviors import IBlocks
 from plone.uuid.interfaces import IUUID
+from zope.component import getUtility
 
 import re
 import uuid
@@ -243,15 +255,19 @@ def _record(translation) -> dict:
 
 
 def made_by_hand(obj) -> bool:
-    """Whether nothing in `obj` was copied from a source: no block copied from
-    another (`@canonical`, as machine translation and a person's Translate
-    copy them) and no page field machine translation recorded. A page a
+    """Whether nothing in `obj` was copied from a source or made by machine
+    translation: no block copied from another (`@canonical`, as machine
+    translation and a person's Translate copy them), no page field machine
+    translation recorded, and no id it made it with. A page a
     person translated and linked to its source as its translation is theirs:
     it is never written to or moved. A language folder is translated as the
-    home page (home.py), whatever it holds."""
+    home page (home.py), whatever it holds. One machine translation made
+    (its record has the id it was made with) is its own, though empty yet: a
+    folder made on the way to an item in it."""
     if ILanguageRootFolder.providedBy(obj):
         return False
-    if any(name in _record(obj) for name in PAGE_FIELDS):
+    record = _record(obj)
+    if ID in record or any(name in record for name in PAGE_FIELDS):
         return False
     return not any(
         isinstance(block, dict) and block.get("@canonical")
@@ -282,6 +298,10 @@ def _translation(source, language: str, create: bool):
     manager.add_translation(language)
     # Got again: registering it may have renamed it (ids.py).
     translation = manager.get_translation(language)
+    if IMachineTranslation.providedBy(translation):
+        record = _record(translation)
+        record[ID] = translation.getId()
+        setattr(translation, FIELD, record)
     state = api.content.get_state(source, default=None)
     if state is not None and api.content.get_state(translation, default=None) != state:
         api.content.transition(translation, to_state=state)
@@ -291,14 +311,15 @@ def _translation(source, language: str, create: bool):
 def _page_field_is_machine(translation, key: str) -> bool | None:
     """Whether a page field of an existing translation is machine
     translation's to write: True when its text is what was written, False
-    when a person's (changed since, or never recorded), None when there's no
-    translation yet."""
+    when a person's (changed since, or text never recorded), None when there's
+    nothing yet (no translation, or an empty field never written: a folder
+    made on the way to an item in it), as a block with no words is no one's."""
     if translation is None:
         return None
     name = key[len(PAGE_KEY) :]
     record = _record(translation).get(name)
     if record is None:
-        return False
+        return False if getattr(translation, name, "") else None
     current = _field_html(name, getattr(translation, name, "") or "")
     return block_html.fingerprint(current) == record["written"]
 
@@ -599,6 +620,7 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
         source, translation, language, accepted, current
     )
     record = _record(translation)
+    first_title = "title" not in record and f"{PAGE_KEY}title" in accepted
     for key, translated in accepted.items():
         if not key.startswith(PAGE_KEY):
             continue
@@ -613,8 +635,30 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
     # catalog has lost it from (follow.remove_orphans).
     record[SOURCE_UID] = IUUID(source)
     setattr(translation, FIELD, record)
+    if first_title:
+        translation = _name(source, translation, language)
     translation.reindexObject()
     return {"translated": sorted(accepted), "refused": sorted(refused)}
+
+
+def _name(source, translation, language: str):
+    """`translation`, named from its title just translated, if its language's
+    translations are (settings.translated_ids) and it still has the id it was
+    made with. A name another item has takes a free one."""
+    record = _record(translation)
+    if (
+        language not in translated_ids()
+        or keeps_ids(source)
+        or record.get(ID) != translation.getId()
+    ):
+        return translation
+    new_id = getUtility(IURLNormalizer).normalize(translation.title, locale=language)
+    if new_id == translation.getId():
+        return translation
+    translation = api.content.rename(translation, new_id=new_id, safe_id=True)
+    record[ID] = translation.getId()
+    setattr(translation, FIELD, record)
+    return translation
 
 
 def translate_item(source, translator: Translator) -> dict[str, dict]:

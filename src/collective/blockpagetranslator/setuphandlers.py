@@ -2,7 +2,12 @@
 whose pages have blocks: a translation is of its source's type, and machine
 translation writes the record into it."""
 
+from collective.blockpagetranslator.settings import TRANSLATED_IDS
 from plone import api
+from plone.registry import field
+from plone.registry import Record
+from plone.registry.interfaces import IRegistry
+from zope.component import getUtility
 
 
 BEHAVIOR = "collective.blockpagetranslator.machine_translation"
@@ -19,3 +24,19 @@ def add_record_behavior(context) -> None:
             # As the types control panel changes it, so the type's schema
             # is read again.
             fti.manage_changeProperties(behaviors=(*behaviors, BEHAVIOR))
+
+
+def add_translated_ids_setting(context) -> None:
+    """The 1001 → 1002 upgrade: the setting registry.xml adds on install,
+    empty, so no language is renamed (settings.translated_ids). Added on its
+    own: importing registry.xml again would empty the site's other settings."""
+    registry = getUtility(IRegistry)
+    if TRANSLATED_IDS in registry.records:
+        return
+    registry.records[TRANSLATED_IDS] = Record(
+        field.List(
+            title="Languages named from their translated titles",
+            value_type=field.TextLine(),
+        ),
+        [],
+    )
