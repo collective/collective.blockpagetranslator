@@ -10,6 +10,17 @@
     </field>
     <value />
   </record>
+  <!-- The machine-translated languages whose translations are named from
+       their translated titles, once, when the title is first translated
+       (a person renames one plone.app.multilingual made with its source's
+       id). The others keep their source's id. -->
+  <record name="collective.blockpagetranslator.translated_ids">
+    <field type="plone.registry.field.List">
+      <title>Languages named from their translated titles</title>
+      <value_type type="plone.registry.field.TextLine" />
+    </field>
+    <value />
+  </record>
   <!-- The translator: "stub" (each field marked with its language), or empty
        for none, which turns machine translation off. -->
   <record name="collective.blockpagetranslator.translator">

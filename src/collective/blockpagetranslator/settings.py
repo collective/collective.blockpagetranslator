@@ -20,6 +20,7 @@ logger = logging.getLogger("collective.blockpagetranslator")
 PREFIX = "collective.blockpagetranslator"
 TRANSLATOR = f"{PREFIX}.translator"
 MACHINE_LANGUAGES = f"{PREFIX}.machine_languages"
+TRANSLATED_IDS = f"{PREFIX}.translated_ids"
 GOOGLE_KEY = "plone.google_translation_key"
 
 
@@ -85,3 +86,10 @@ def machine_languages() -> list[str]:
     """The languages pages are machine-translated into."""
     registry = _registry()
     return list(registry[MACHINE_LANGUAGES] or []) if registry is not None else []
+
+
+def translated_ids() -> list[str]:
+    """The languages whose machine translations are named from their
+    translated titles (translate.py); the others keep their source's id."""
+    registry = _registry()
+    return list(registry[TRANSLATED_IDS] or []) if registry is not None else []

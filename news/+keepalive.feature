@@ -1,0 +1,1 @@
+While a sweep's batch, or a script holding the site, runs, the web server can be kept up on a host that stops idle servers: `BLOCKPAGETRANSLATOR_KEEPALIVE_URL` is requested every `BLOCKPAGETRANSLATOR_KEEPALIVE_SECONDS` (60), with the headers `BLOCKPAGETRANSLATOR_KEEPALIVE_HEADERS` names.

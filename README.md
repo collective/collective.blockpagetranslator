@@ -53,6 +53,16 @@ this translates whole pages, and keeps them translated.
   Machine translation makes the folders' translations first; a translation a
   person makes is renamed to the item's id; one that can't be there is
   refused.
+- **A language's translations can be named from their titles.** List it in
+  `collective.blockpagetranslator.translated_ids`, and each machine
+  translation into it is renamed once, when its title is first translated:
+  /en/about-us's French is /fr/a-propos, as a person renames a translation
+  plone.app.multilingual made with its source's id. A folder made on the way
+  to an item in it is named when it is translated itself, in any order. A
+  later title doesn't rename it, nor does one a person renamed; the items of
+  a folder that keeps ids keep them. A language not listed keeps the
+  source's id (plone.app.multilingual drops a last part of two letters, as
+  if it were a language: about-us → about).
 - **A translation follows its source, whatever changed it.** A site's
   content can change without an editor's save (an import), so the sweep
   checks each source page's translations: one that isn't what writing it now
@@ -106,7 +116,7 @@ Its settings are in the site's registry:
   the stub), counted in the site before each send. At the cap nothing more
   is sent, by a save, the sweep or `translate-pages`, until the next month or
   a higher cap; the log says why. Empty: no cap. A site installed before it
-  gets it from the 1002 upgrade.
+  gets it from the 1003 upgrade.
 
 For tests, `collective.blockpagetranslator.fake_google` stands in for
 Google's endpoint (`python -m collective.blockpagetranslator.fake_google
@@ -143,6 +153,25 @@ only, never in the app's environment: the release, an import and every
 zconsole script start Zope too. In a process without it, nothing is
 translated on save either: a script's saves are left to the web servers'
 timers.
+
+### Keeping the web server up while it translates
+
+A host that stops an idle web server (no requests for a while) can stop it in
+the middle of a sweep: the sweep is a thread in the server, not a request.
+While a batch runs, or a script holds the site, the server can request a URL
+of your choosing every so often, which the host counts as traffic:
+
+- `BLOCKPAGETRANSLATOR_KEEPALIVE_URL`: the URL to request (http or https).
+  Unset: nothing is requested.
+- `BLOCKPAGETRANSLATOR_KEEPALIVE_HEADERS`: headers to send, as a JSON object,
+  for example to reach this very server where several serve the site behind
+  one address: `{"x-instance-id": "server-2"}`.
+- `BLOCKPAGETRANSLATOR_KEEPALIVE_SECONDS`: how often, 60 by default.
+
+The URL must go through whatever counts the traffic: a request a server sends
+to itself directly is not seen by a load balancer in front of it. A setting
+that can't be used fails when the claim is taken; a request that fails is
+logged as an error, and the work goes on.
 
 Writes happen one at a time on purpose: every page's write touches the
 catalog's shared indexes, so writers side by side conflict. A write that meets

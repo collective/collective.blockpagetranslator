@@ -7,8 +7,11 @@ about BATCH_SECONDS, each page in short transactions of its own
 page: a page has PAGE_SECONDS of its own (a long page into several languages,
 its requests split and retried, can take longer than a batch). One batch at a time
 per site: a claim on the site, in the database, so the web servers' timers
-(timer.py) never translate side by side; a claim older than CLAIM_SECONDS was
-abandoned (a crash, a restart) and is taken over.
+(timer.py) never translate side by side. Its holder renews it, from a thread
+of its own, for as long as it runs, however long that is; a claim not renewed
+for CLAIM_SECONDS was abandoned (a crash, a restart) and is taken over. A
+script that changes the site (an import) holds it too (`held`), so no sweep
+writes beside its transaction.
 
 `sweep` runs batches until none are left, another process holds the claim, or
 a batch makes no progress: pages that can't be translated (a translator that
@@ -17,12 +20,16 @@ shell, for a new language.
 """
 
 from collective.blockpagetranslator import follow
+from collective.blockpagetranslator import keepalive
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.translate import is_source
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextlib import suppress
 from persistent.mapping import PersistentMapping
 from plone import api
 from plone.uuid.interfaces import IUUID
@@ -31,7 +38,9 @@ from zope.annotation.interfaces import IAnnotations
 
 import logging
 import sys
+import threading
 import time
+import uuid
 
 
 logger = logging.getLogger("collective.blockpagetranslator")
@@ -46,20 +55,126 @@ CLAIM_SECONDS = 300.0
 GRACE_SECONDS = 30.0
 
 
-def claim(site, now: float) -> bool:
-    """Claim the site's sweep at `now` (time.time()); False if another
-    process holds a claim that isn't abandoned. Commits with the caller's
-    transaction."""
+# How often a holder waiting for the site looks again.
+WAIT_STEP_SECONDS = 0.5
+
+
+class SiteBusy(Exception):
+    """Another process holds the site's claim."""
+
+
+class LostClaim(Exception):
+    """The claim was taken over while its holder ran: it wasn't renewed in
+    time."""
+
+
+def claim(site, now: float, by: str = "") -> bool:
+    """Claim the site's sweep at `now` (time.time()) for `by`; False if
+    another process holds a claim that isn't abandoned. Commits with the
+    caller's transaction."""
     annotations = IAnnotations(site)
     held = annotations.get(CLAIM)
     if held is not None and now - held["at"] < CLAIM_SECONDS:
         return False
-    annotations[CLAIM] = PersistentMapping(at=now)
+    annotations[CLAIM] = PersistentMapping(at=now, by=by)
     return True
 
 
-def release(site) -> None:
-    IAnnotations(site).pop(CLAIM, None)
+def renew(site, now: float, by: str) -> None:
+    """Keep `by`'s claim at `now`. Changes only the claim itself, never the
+    site's annotations, so it meets no other writer."""
+    held = IAnnotations(site).get(CLAIM)
+    if held is None or held.get("by") != by:
+        raise LostClaim(
+            f"{'/'.join(site.getPhysicalPath())}: the sweep's claim was taken over"
+        )
+    held["at"] = now
+
+
+def release(site, by: str = "") -> None:
+    held = IAnnotations(site).get(CLAIM)
+    if held is not None and held.get("by") == by:
+        IAnnotations(site).pop(CLAIM)
+
+
+class Lease:
+    """The site's claim for as long as it is held: renewed from a thread of
+    its own every third of CLAIM_SECONDS. While it is held, the web server is
+    kept up, if the site asks (keepalive.py)."""
+
+    def __init__(self, site_path: str):
+        self.site_path = site_path
+        self.by = uuid.uuid4().hex
+        self._stopping = threading.Event()
+        self._renewing: threading.Thread | None = None
+        self._lost: LostClaim | None = None
+        self._keepalive: keepalive.KeepAlive | None = None
+
+    def acquire(self) -> bool:
+        # Read before the claim is taken: a setting that can't be used fails
+        # with no claim left behind.
+        alive = keepalive.from_environ()
+        if not in_site(
+            self.site_path, lambda site: claim(site, time.time(), self.by), commit=True
+        ):
+            return False
+        self._renewing = threading.Thread(
+            target=self._renew, name="blockpagetranslator-claim", daemon=True
+        )
+        self._renewing.start()
+        if alive is not None:
+            alive.start()
+            self._keepalive = alive
+        return True
+
+    def _renew(self) -> None:
+        while not self._stopping.wait(CLAIM_SECONDS / 3):
+            try:
+                in_site(
+                    self.site_path,
+                    lambda site: renew(site, time.time(), self.by),
+                    commit=True,
+                )
+            except LostClaim as lost:
+                logger.error("%s", lost)
+                self._lost = lost
+                return
+
+    def release(self) -> None:
+        if self._keepalive is not None:
+            self._keepalive.stop()
+        self._stopping.set()
+        self._renewing.join()
+        in_site(self.site_path, lambda site: release(site, self.by), commit=True)
+        if self._lost is not None:
+            raise self._lost
+
+
+@contextmanager
+def held(site_path: str, wait: float = 0.0, on_wait: Callable[[], None] | None = None):
+    """Hold the site's claim, so no sweep writes, while the block runs:
+    waiting up to `wait` seconds for a sweep's batch to end (`on_wait` is
+    called once, when it starts waiting), then SiteBusy. A claim lost meanwhile
+    raises LostClaim when the block ends, unless the block raised: its error
+    is the one its caller must see, and the loss is logged."""
+    lease = Lease(site_path)
+    deadline = time.monotonic() + wait
+    waiting = False
+    while not lease.acquire():
+        if time.monotonic() >= deadline:
+            raise SiteBusy(f"{site_path}: a sweep holds it")
+        if not waiting and on_wait is not None:
+            on_wait()
+        waiting = True
+        time.sleep(WAIT_STEP_SECONDS)
+    try:
+        yield
+    except BaseException:
+        # A lost claim was logged where it was found; the block's error goes on.
+        with suppress(LostClaim):
+            lease.release()
+        raise
+    lease.release()
 
 
 def stale_pages(site) -> list[tuple[str, str]]:
@@ -98,7 +213,8 @@ def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
     are gone were found (follow.remove_orphans), or `{"busy": True}` when
     another process holds the site's claim. Run in a thread with no
     transaction of its own (page_translation)."""
-    if not in_site(site_path, lambda site: claim(site, time.time()), commit=True):
+    lease = Lease(site_path)
+    if not lease.acquire():
         return {"busy": True}
     started = time.time()
     logger.info("sweep batch on %s: started at %.3f", site_path, started)
@@ -131,7 +247,7 @@ def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
         outcome.update({key: paths for key, paths in orphans.items() if paths})
         return outcome
     finally:
-        in_site(site_path, release, commit=True)
+        lease.release()
         logger.info(
             "sweep batch on %s: from %.3f to %.3f", site_path, started, time.time()
         )

@@ -15,6 +15,7 @@ from plone.app.testing import TEST_USER_ID
 from zope.interface import alsoProvides
 
 import pytest
+import threading
 import translated
 import time
 import transaction
@@ -276,3 +277,105 @@ def test_a_full_run_with_one_failing_page_translates_the_rest_and_says_which(
         "/plone/en/page-3"
     ]
     assert sent and all("3" in html for html in sent)
+
+
+# The claim is kept for as long as its holder runs, however long that is: a
+# batch on a big site takes minutes, longer than an abandoned claim's
+# CLAIM_SECONDS, and another web server's timer would sweep beside it. A
+# script that changes the site (an import) holds it too, so no sweep writes
+# beside its transaction; it waits for a sweep's batch to end, up to a time.
+
+
+@pytest.fixture
+def short_claims(monkeypatch):
+    monkeypatch.setattr(sweep, "CLAIM_SECONDS", 1.5)
+
+
+def test_a_batch_longer_than_an_abandoned_claim_keeps_its_claim(
+    site, short_claims, monkeypatch
+):
+    real = sweep.stale_pages
+
+    def slow(site):
+        time.sleep(3.5)
+        return real(site)
+
+    monkeypatch.setattr(sweep, "stale_pages", slow)
+    first = {}
+    running = threading.Thread(
+        target=lambda: first.update(sweep.batch(path(site), seconds=10))
+    )
+    running.start()
+    try:
+        time.sleep(2.5)  # past CLAIM_SECONDS, still finding what is stale
+        assert sweep.batch(path(site), seconds=10) == {"busy": True}
+    finally:
+        running.join()
+    assert first["remaining"] == []
+    assert translated_count(site) == 5
+
+
+def test_while_a_script_holds_the_site_no_sweep_writes(site, short_claims):
+    with sweep.held(path(site)):
+        time.sleep(2.5)  # past CLAIM_SECONDS
+        assert sweep.batch(path(site), seconds=10) == {"busy": True}
+        assert translated_count(site) == 0
+    assert sweep.batch(path(site), seconds=10)["remaining"] == []
+
+
+def test_holding_the_site_waits_for_a_batch_to_end(site, short_claims, monkeypatch):
+    real = sweep.stale_pages
+
+    def slow(site):
+        time.sleep(0.8)
+        return real(site)
+
+    monkeypatch.setattr(sweep, "stale_pages", slow)
+    first = {}
+    running = threading.Thread(
+        target=lambda: first.update(sweep.batch(path(site), seconds=10))
+    )
+    running.start()
+    try:
+        time.sleep(0.3)  # the batch has the claim
+        with sweep.held(path(site), wait=30):
+            # The batch ended before the script began.
+            assert first["remaining"] == []
+            assert translated_count(site) == 5
+    finally:
+        running.join()
+
+
+def test_holding_the_site_fails_when_the_wait_runs_out(site, short_claims):
+    with (
+        sweep.held(path(site)),
+        pytest.raises(sweep.SiteBusy, match=path(site)),
+        sweep.held(path(site), wait=1.0),
+    ):
+        pass
+
+
+def test_a_holder_is_told_when_it_waits(site, short_claims):
+    waits = []
+    with (
+        sweep.held(path(site)),
+        pytest.raises(sweep.SiteBusy),
+        sweep.held(path(site), wait=0.6, on_wait=lambda: waits.append(1)),
+    ):
+        pass
+    assert waits == [1]  # once, however long it waits
+    with sweep.held(path(site), on_wait=lambda: waits.append(2)):
+        pass
+    assert waits == [1]
+
+
+def test_an_error_in_the_held_block_is_the_one_raised(site, short_claims, monkeypatch):
+    # Even when the claim was lost meanwhile: the block's failure is what
+    # its caller must see.
+    def lost(site, now, by):
+        raise sweep.LostClaim("lost")
+
+    monkeypatch.setattr(sweep, "renew", lost)
+    with pytest.raises(KeyError, match="the block's"), sweep.held(path(site)):
+        time.sleep(1.0)  # a renewal finds the claim lost
+        raise KeyError("the block's")

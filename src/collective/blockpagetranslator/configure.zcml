@@ -66,11 +66,20 @@
       />
 
   <genericsetup:upgradeStep
-      title="The monthly character budget"
-      description="Adds collective.blockpagetranslator.monthly_characters, empty (no cap), and nothing else"
+      title="The setting for languages named from their translated titles"
+      description="Off for every language, as before"
       profile="collective.blockpagetranslator:default"
       source="1001"
       destination="1002"
+      handler=".setuphandlers.add_translated_ids_setting"
+      />
+
+  <genericsetup:upgradeStep
+      title="The monthly character budget"
+      description="Adds collective.blockpagetranslator.monthly_characters, empty (no cap), and nothing else"
+      profile="collective.blockpagetranslator:default"
+      source="1002"
+      destination="1003"
       handler=".setuphandlers.add_budget_record"
       />
 
