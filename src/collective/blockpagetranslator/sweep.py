@@ -24,7 +24,9 @@ from collective.blockpagetranslator.translate import is_source
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
+from collections.abc import Callable
 from contextlib import contextmanager
+from contextlib import suppress
 from persistent.mapping import PersistentMapping
 from plone import api
 from plone.uuid.interfaces import IUUID
@@ -135,19 +137,30 @@ class Lease:
 
 
 @contextmanager
-def held(site_path: str, wait: float = 0.0):
+def held(site_path: str, wait: float = 0.0, on_wait: Callable[[], None] | None = None):
     """Hold the site's claim, so no sweep writes, while the block runs:
-    waiting up to `wait` seconds for a sweep's batch to end, then SiteBusy."""
+    waiting up to `wait` seconds for a sweep's batch to end (`on_wait` is
+    called once, when it starts waiting), then SiteBusy. A claim lost meanwhile
+    raises LostClaim when the block ends, unless the block raised: its error
+    is the one its caller must see, and the loss is logged."""
     lease = Lease(site_path)
     deadline = time.monotonic() + wait
+    waiting = False
     while not lease.acquire():
         if time.monotonic() >= deadline:
             raise SiteBusy(f"{site_path}: a sweep holds it")
+        if not waiting and on_wait is not None:
+            on_wait()
+        waiting = True
         time.sleep(WAIT_STEP_SECONDS)
     try:
         yield
-    finally:
-        lease.release()
+    except BaseException:
+        # A lost claim was logged where it was found; the block's error goes on.
+        with suppress(LostClaim):
+            lease.release()
+        raise
+    lease.release()
 
 
 def stale_pages(site) -> list[tuple[str, str]]:

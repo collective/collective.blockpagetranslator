@@ -261,7 +261,9 @@ def test_holding_the_site_waits_for_a_batch_to_end(site, short_claims, monkeypat
 
     monkeypatch.setattr(sweep, "stale_pages", slow)
     first = {}
-    running = threading.Thread(target=lambda: first.update(sweep.batch(path(site), seconds=10)))
+    running = threading.Thread(
+        target=lambda: first.update(sweep.batch(path(site), seconds=10))
+    )
     running.start()
     try:
         time.sleep(0.3)  # the batch has the claim
@@ -280,3 +282,29 @@ def test_holding_the_site_fails_when_the_wait_runs_out(site, short_claims):
         sweep.held(path(site), wait=1.0),
     ):
         pass
+
+
+def test_a_holder_is_told_when_it_waits(site, short_claims):
+    waits = []
+    with (
+        sweep.held(path(site)),
+        pytest.raises(sweep.SiteBusy),
+        sweep.held(path(site), wait=0.6, on_wait=lambda: waits.append(1)),
+    ):
+        pass
+    assert waits == [1]  # once, however long it waits
+    with sweep.held(path(site), on_wait=lambda: waits.append(2)):
+        pass
+    assert waits == [1]
+
+
+def test_an_error_in_the_held_block_is_the_one_raised(site, short_claims, monkeypatch):
+    # Even when the claim was lost meanwhile: the block's failure is what
+    # its caller must see.
+    def lost(site, now, by):
+        raise sweep.LostClaim("lost")
+
+    monkeypatch.setattr(sweep, "renew", lost)
+    with pytest.raises(KeyError, match="the block's"), sweep.held(path(site)):
+        time.sleep(1.0)  # a renewal finds the claim lost
+        raise KeyError("the block's")
