@@ -1,7 +1,7 @@
 """Named pages, translated from a shell with a translator of their own:
 
     translate-pages <zope.conf> <site path> <page path>... --translator google
-        [--language fr] [--max-characters 100000]
+        [--language fr] [--max-characters 100000] [--dry-run]
 
 To try a real translator on a few pages while the site's stays the stub (or
 off): only the named pages are translated, into the site's machine languages
@@ -12,7 +12,8 @@ sweep finds it up to date, until its source changes.
 
 Everything is checked before anything is sent: the translator (Google's key),
 the language, the pages, and the characters, against a cap. The site's sweep
-claim is held for the run, so its timers don't write over the result.
+claim is held for the run, so its timers don't write over the result. A dry
+run only counts: it needs no key, and sends and writes nothing.
 """
 
 from collective.blockpagetranslator import settings
@@ -52,14 +53,19 @@ def _source(site, site_path: str, page_path: str):
     return page
 
 
-def _check(site_path, pages, translator, language, max_characters):
+def _check(site_path, pages, translator, language, max_characters, dry_run):
+    """The translator, the languages, each page's uid and characters to send.
+    A dry run only reads: it needs no key, isn't capped and takes no claim."""
+
     def check(site):
         try:
             translate_text = settings.by_name(translator)
         except KeyError as error:
             raise Refused(f"no translator {error.args[0]}") from None
         except settings.NoKey as error:
-            raise Refused(f"{translator}: {error}") from None
+            if not dry_run:
+                raise Refused(f"{translator}: {error}") from None
+            translate_text = None
         default = api.portal.get_registry_record("plone.default_language")
         machine = [code for code in settings.machine_languages() if code != default]
         if language is not None and language not in machine:
@@ -67,13 +73,18 @@ def _check(site_path, pages, translator, language, max_characters):
                 f"{language} is not a machine language of this site: one of {machine}"
             )
         languages = [language] if language is not None else machine
-        uids, characters = [], 0
+        uids, sizes = [], {}
         for page_path in pages:
             page = _source(site, site_path, page_path)
-            for code in languages:
-                planned = translate.plan(page, code, again=True)
-                characters += sum(len(html) for _, html in planned.texts)
+            sizes[page_path] = sum(
+                len(html)
+                for code in languages
+                for _, html in translate.plan(page, code, again=True).texts
+            )
             uids.append(IUUID(page))
+        characters = sum(sizes.values())
+        if dry_run:
+            return translate_text, languages, uids, sizes
         if characters > max_characters:
             raise Refused(
                 f"{characters} characters to send, over the cap of "
@@ -81,9 +92,20 @@ def _check(site_path, pages, translator, language, max_characters):
             )
         if not sweep.claim(site, time.time()):
             raise Refused("a sweep is translating this site: try again shortly")
-        return translate_text, languages, uids, characters
+        return translate_text, languages, uids, sizes
 
-    return in_site(site_path, check, commit=True)
+    return in_site(site_path, check, commit=not dry_run)
+
+
+def _outcome(sizes: dict, max_characters: int, **more) -> dict:
+    characters = sum(sizes.values())
+    return {
+        **more,
+        "pages": sizes,
+        "characters": characters,
+        "cost": characters * COST_PER_MILLION_CHARACTERS / 1_000_000,
+        "over_cap": characters > max_characters,
+    }
 
 
 def translate_pages(
@@ -93,14 +115,18 @@ def translate_pages(
     translator: str,
     language: str | None = None,
     max_characters: int = MAX_CHARACTERS,
+    dry_run: bool = False,
 ) -> dict:
     """Translate `pages` (paths in the site) with `translator`. Returns
     `{"translated": {page: [languages]}, "failed": {page: [languages]},
-    "characters": n, "cost": dollars}`; raises Refused, with nothing sent,
-    when it can't be done as asked."""
-    translate_text, languages, uids, characters = _check(
-        site_path, pages, translator, language, max_characters
+    "pages": {page: characters}, "characters": n, "cost": dollars,
+    "over_cap": bool}`; raises Refused, with nothing sent, when it can't be
+    done as asked. `dry_run`: only the counts, nothing sent or written."""
+    translate_text, languages, uids, sizes = _check(
+        site_path, pages, translator, language, max_characters, dry_run
     )
+    if dry_run:
+        return _outcome(sizes, max_characters, translated={}, failed={})
     translated, failed = {}, {}
     try:
         for page_path, uid in zip(pages, uids, strict=True):
@@ -121,12 +147,7 @@ def translate_pages(
                 failed[page_path] = missed
     finally:
         in_site(site_path, sweep.release, commit=True)
-    return {
-        "translated": translated,
-        "failed": failed,
-        "characters": characters,
-        "cost": characters * COST_PER_MILLION_CHARACTERS / 1_000_000,
-    }
+    return _outcome(sizes, max_characters, translated=translated, failed=failed)
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -149,6 +170,11 @@ def parse(argv: list[str]) -> argparse.Namespace:
         default=MAX_CHARACTERS,
         help=f"refuse a run sending more (default {MAX_CHARACTERS})",
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="count the characters and cost; send and write nothing",
+    )
     return parser.parse_args(argv)
 
 
@@ -168,10 +194,21 @@ def main(argv: list[str] = sys.argv) -> int:
             translator=options.translator,
             language=options.language,
             max_characters=options.max_characters,
+            dry_run=options.dry_run,
         )
     except Refused as error:
         print(f"refused, nothing sent: {error}", file=sys.stderr)
         return 2
+    for page, characters in outcome["pages"].items():
+        print(f"{characters:>9} characters  {page}")
+    if options.dry_run:
+        cap = "over" if outcome["over_cap"] else "within"
+        print(
+            f"dry run, nothing sent: {outcome['characters']} characters, "
+            f"about USD {outcome['cost']:.2f}, {cap} the cap of "
+            f"{options.max_characters}"
+        )
+        return 0
     for page, languages in outcome["translated"].items():
         print(f"translated {page}: {', '.join(languages)}")
     for page, languages in outcome["failed"].items():

@@ -257,3 +257,46 @@ def test_the_command_s_options():
     assert options.translator == "google"
     assert options.language is None
     assert options.max_characters == translate_pages.MAX_CHARACTERS
+
+
+def test_a_dry_run_sends_and_writes_nothing_and_says_what_it_would(site, recording):
+    pages = ["/en/page-0", "/en/page-1"]
+    dry = run(site, pages, dry_run=True)
+    assert recording.calls == []
+    assert french(site, 0) is None
+    assert set(dry["pages"]) == set(pages)
+    assert sum(dry["pages"].values()) == dry["characters"] > 0
+    real = run(site, pages)
+    assert real["characters"] == dry["characters"]
+    assert dry["cost"] == real["cost"]
+
+
+def test_a_dry_run_over_the_cap_says_so_instead_of_refusing(site, recording):
+    outcome = run(site, ["/en/page-0"], dry_run=True, max_characters=10)
+    assert outcome["over_cap"] is True
+    assert run(site, ["/en/page-0"], dry_run=True)["over_cap"] is False
+
+
+def test_a_dry_run_needs_no_key(site, google):
+    outcome = run(site, ["/en/page-0"], translator="google", dry_run=True)
+    assert outcome["characters"] > 0
+    assert google.requests == []
+
+
+def test_a_dry_run_reads_while_a_sweep_holds_the_site(site, recording):
+    sweep.claim(site, now=time.time())
+    transaction.commit()
+    assert run(site, ["/en/page-0"], dry_run=True)["characters"] > 0
+
+
+def test_a_dry_run_still_refuses_what_could_never_run(site, recording):
+    with pytest.raises(translate_pages.Refused, match="no-such-page"):
+        run(site, ["/en/no-such-page"], dry_run=True)
+    with pytest.raises(translate_pages.Refused, match="nonesuch"):
+        run(site, ["/en/page-0"], translator="nonesuch", dry_run=True)
+
+
+def test_the_dry_run_option():
+    argv = ["zope.conf", "/lecc", "/en/a", "--translator", "google"]
+    assert translate_pages.parse(argv).dry_run is False
+    assert translate_pages.parse([*argv, "--dry-run"]).dry_run is True

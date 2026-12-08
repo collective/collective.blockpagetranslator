@@ -122,12 +122,14 @@ Translation happens in the web servers, with no background queue:
   left to its save. `translate-all <zope.conf> <site path>` runs the same
   sweep from a shell, to fill a new language.
 - **Named pages.** `translate-pages <zope.conf> <site path> <page path>...
-  --translator google [--language fr] [--max-characters 100000]` translates
+  --translator google [--language fr] [--max-characters 100000]
+  [--dry-run]` translates
   only those pages, with that translator, whatever the site's: to try a paid
   translator on a few pages while the site's stays the stub. Their machine
   blocks are sent again; a person's are still theirs. The characters are
   counted first and a run over the cap sends nothing; it prints what was sent
   and an estimate of its cost, and holds the sweep's claim while it runs.
+  `--dry-run` only counts, page by page: no key needed, nothing sent.
 
 Set `BLOCKPAGETRANSLATOR_SWEEP_SECONDS` on the web server's start command
 only, never in the app's environment: the release, an import and every
