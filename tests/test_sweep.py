@@ -205,3 +205,74 @@ def test_a_page_whose_write_meets_a_conflict_waits_for_the_next_round(
     assert "next round" in caplog.text
     assert sweep.sweep(path(site), batch_seconds=10)["remaining"] == []
     assert translated_count(site) == 5
+
+
+def test_a_page_slower_than_a_batch_is_still_translated(site, monkeypatch):
+    # A long page into several languages (split requests, retries) can take
+    # longer than a batch: given only the batch's time, it would be dropped
+    # every round. A page has a time of its own; the batch only decides
+    # whether to start another.
+    def slow(htmls, source, target):
+        time.sleep(0.8)
+        return translators.stub(htmls, source, target)
+
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", slow)
+    outcome = sweep.batch(path(site), seconds=0.5)
+    assert len(outcome["translated"]) == 1
+    assert translated_count(site) == 1
+
+
+def test_a_page_slower_than_its_own_time_is_left_stale(site, monkeypatch):
+    monkeypatch.setattr(sweep, "PAGE_SECONDS", 0.3)
+
+    def slow(htmls, source, target):
+        time.sleep(0.6)
+        return translators.stub(htmls, source, target)
+
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", slow)
+    outcome = sweep.batch(path(site), seconds=0.1)
+    assert outcome["translated"] == []
+    assert translated_count(site) == 0
+
+
+def test_a_full_run_with_one_failing_page_translates_the_rest_and_says_which(
+    site, monkeypatch, caplog
+):
+    # The issue's: ten pages, one call fails; nine are translated, the one
+    # is reported, and a run after translates only that one.
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "")
+    for n in range(5, 10):
+        page = api.content.create(
+            site["en"], "Document", id=f"page-{n}", title=f"Page {n}"
+        )
+        page.blocks = {"a": card(f"Card {n}")}
+        page.blocks_layout = {"items": ["a"]}
+        page.reindexObject()
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "stub")
+    transaction.commit()
+    sent = []
+
+    def failing_on_3(htmls, source, target):
+        sent.extend(htmls)
+        if any("Card 3" in html for html in htmls):
+            raise translators.TranslatorError("refused")
+        return translators.stub(htmls, source, target)
+
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", failing_on_3)
+    outcome = sweep.sweep(path(site), batch_seconds=10)
+    assert len(outcome["translated"]) == 9
+    assert outcome["remaining"] == ["/plone/en/page-3"]
+    assert "/plone/en/page-3" in caplog.text
+
+    sent.clear()
+    monkeypatch.setitem(
+        translators.TRANSLATORS,
+        "stub",
+        lambda htmls, source, target: (
+            sent.extend(htmls) or translators.stub(htmls, source, target)
+        ),
+    )
+    assert sweep.sweep(path(site), batch_seconds=10)["translated"] == [
+        "/plone/en/page-3"
+    ]
+    assert sent and all("3" in html for html in sent)
