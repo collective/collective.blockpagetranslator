@@ -643,6 +643,22 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
     return {"translated": sorted(accepted), "refused": sorted(refused)}
 
 
+def mark_current(source, language: str) -> bool:
+    """Date `source`'s machine translation into `language` now, when writing
+    it would change nothing (its source saved with no change to translate): a
+    translation older than its source is stale (sweep.stale_pages), so it
+    would be found stale for ever. False for none, a person's, or one already
+    newer than its source."""
+    translation = translation_of(source, language)
+    if translation is None or made_by_hand(translation):
+        return False
+    if translation.modified() > source.modified():
+        return False
+    translation.notifyModified()
+    translation.reindexObject(idxs=["modified"])
+    return True
+
+
 def _name(source, translation, language: str):
     """`translation`, named from its title just translated, if its language's
     translations are (settings.translated_ids) and it still has the id it was

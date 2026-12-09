@@ -18,11 +18,10 @@ shell, for a new language.
 """
 
 from collective.blockpagetranslator import follow
-from collective.blockpagetranslator import keepalive
 from collective.blockpagetranslator import translate
+from collective.blockpagetranslator import keepalive
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.page_translation import in_site
-from collective.blockpagetranslator.translate import is_source
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
@@ -31,6 +30,8 @@ from contextlib import contextmanager
 from contextlib import suppress
 from persistent.mapping import PersistentMapping
 from plone import api
+from plone.app.multilingual.interfaces import ITranslatable
+from plone.restapi.behaviors import IBlocks
 from plone.uuid.interfaces import IUUID
 from ZODB.POSException import ConflictError
 from zope.annotation.interfaces import IAnnotations
@@ -214,43 +215,143 @@ def held(site_path: str, wait: float = 0.0, on_wait: Callable[[], None] | None =
     lease.release()
 
 
+# plone.app.multilingual's language folder type.
+LANGUAGE_ROOT = "LRF"
+
+
+def _sources(site, default: str):
+    """The catalog's source pages (translate.is_source): pages with blocks
+    that can be translated, in the default language's folder, it included."""
+    return site.portal_catalog.unrestrictedSearchResults(
+        path="/".join(site[default].getPhysicalPath()),
+        Language=default,
+        object_provides={
+            "query": [IBlocks.__identifier__, ITranslatable.__identifier__],
+            "operator": "and",
+        },
+    )
+
+
+def _translations(site, groups: list[str], languages: list[str]) -> dict:
+    """{translation group: {language: brain}} of `groups`' members in
+    `languages`, from the catalog."""
+    found: dict = {}
+    if not groups or not languages:
+        return found
+    for brain in site.portal_catalog.unrestrictedSearchResults(
+        TranslationGroup=groups, Language=languages
+    ):
+        found.setdefault(brain.TranslationGroup, {})[brain.Language] = brain
+    return found
+
+
+def _misplaced(member, parent_members: dict, language: str) -> bool:
+    """Whether a translation is not in its source's folder's translation (its
+    source moved since it was written: a move keeps a page's date). Read from
+    the catalog: the translation's path, and the folder's translation's."""
+    folder = parent_members.get(language)
+    if folder is None:
+        return False  # the folder has no translation here: placed by the write
+    return member.getPath().rsplit("/", 1)[0] != folder.getPath()
+
+
+def _stale_in(
+    source, members: dict, languages: list[str], parent_members: dict | None = None
+) -> list[str]:
+    """The machine languages `source` (a brain) is stale in: no member of its
+    group in the language, or a machine translation older than its source
+    (its source changed since it was written: saved, or brought in by an
+    import, which dates what it writes). A person's translation is never
+    stale: the catalog can't tell it from machine translation, so whether one
+    is a person's is read only for those older than their source."""
+    return [
+        language
+        for language in languages
+        if _is_stale(source, members.get(language), parent_members or {}, language)
+    ]
+
+
+def _is_stale(source, member, parent_members: dict, language: str) -> bool:
+    if member is None:
+        return True
+    changed = member.modified < source.modified or _misplaced(
+        member, parent_members, language
+    )
+    return changed and not translate.made_by_hand(member._unrestrictedGetObject())
+
+
+def _home_is_stale(brain, languages: list[str]) -> bool:
+    """The default language's folder is translated as the home page into
+    each language's folder (home.py), which is no translation made on its
+    own: it is checked as written. One page per site."""
+    page = brain._unrestrictedGetObject()
+    return any(
+        translate.plan(page, language).texts or follow.out_of_date(page, language)
+        for language in languages
+    )
+
+
+def stale_languages(site, page) -> list[str]:
+    """The machine languages `page`, a source, is stale in (stale_pages)."""
+    default = api.portal.get_registry_record("plone.default_language")
+    languages = [language for language in machine_languages() if language != default]
+    uid = IUUID(page)
+    [brain] = site.portal_catalog.unrestrictedSearchResults(UID=uid)
+    members = _translations(site, [brain.TranslationGroup], languages)
+    return _stale_in(brain, members.get(brain.TranslationGroup, {}), languages)
+
+
 def stale_pages(site) -> list[tuple[str, str]]:
     """(path, uid) of each source page with a machine language to make or
-    update (its words, or anything else: follow.out_of_date). First the items
-    a site finds by path (in a folder that keeps its translations' ids: its
-    templates, which every page draws its layout from), then breadth first:
-    shallower pages first, then in path order. A language's top pages, and
-    the templates every page draws its layout from (two levels down), are
-    made before anything deeper; in path order a new language's templates came
-    near the end, and its pages failed until they were made. Not one changed
-    in the last GRACE_SECONDS."""
+    update, found by search: by the catalog's translation groups and modified
+    dates, no translation built. A source is stale in a machine language when
+    its translation group has no member in it, or that machine translation is
+    older than its source.
+
+    First the items a site finds by path (in a folder that keeps its
+    translations' ids: its templates, which every page draws its layout from),
+    then breadth first: shallower pages first, then in path order. Not one
+    changed in the last GRACE_SECONDS: its save is translating it."""
     if translator() is None:
         return []
     default = api.portal.get_registry_record("plone.default_language")
     languages = [language for language in machine_languages() if language != default]
-    found = []
-    now = time.time()
-    for brain in site.portal_catalog.unrestrictedSearchResults(
-        Language=default, sort_on="path"
-    ):
-        page = brain._unrestrictedGetObject()
-        if not is_source(page):
-            continue
-        if now - page.modified().timeTime() < GRACE_SECONDS:
-            continue  # its save is translating it
-        for language in languages:
-            if translate.plan(page, language).texts:
-                break
-            if follow.out_of_date(page, language):
-                break
-        else:
-            continue
-        found.append((
-            not keeps_ids(page),
-            "/".join(page.getPhysicalPath()),
-            IUUID(page),
-        ))
-    # What a site finds by path first (its templates), then breadth first.
+    if not languages:
+        return []
+    sources = [
+        brain
+        for brain in _sources(site, default)
+        if time.time() - brain.modified.timeTime() >= GRACE_SECONDS
+    ]
+    groups = sorted({
+        brain.TranslationGroup for brain in sources if brain.TranslationGroup
+    })
+    members = _translations(site, groups, languages)
+    groups_by_path = {brain.getPath(): brain.TranslationGroup for brain in sources}
+
+    def parent_members(brain) -> dict:
+        group = groups_by_path.get(brain.getPath().rsplit("/", 1)[0])
+        return members.get(group, {}) if group else {}
+
+    stale = [
+        brain
+        for brain in sources
+        if (
+            _home_is_stale(brain, languages)
+            if brain.portal_type == LANGUAGE_ROOT
+            else _stale_in(
+                brain,
+                members.get(brain.TranslationGroup, {}),
+                languages,
+                parent_members(brain),
+            )
+        )
+    ]
+    # Only the stale are opened, to see whether a site finds them by path.
+    found = [
+        (not keeps_ids(brain._unrestrictedGetObject()), brain.getPath(), brain.UID)
+        for brain in stale
+    ]
     found.sort(key=lambda item: (item[0], item[1].count("/"), item[1]))
     return [(path, uid) for _, path, uid in found]
 
