@@ -14,13 +14,12 @@ shown by the sweep. "Translate again" puts a shown language back to
 translating, as when its translations are to be made again.
 """
 
+from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
 from DateTime import DateTime
 from plone import api
-from plone.app.multilingual.interfaces import ITranslatable
 from plone.base.interfaces import ILanguage
-from plone.restapi.behaviors import IBlocks
 
 import logging
 
@@ -88,19 +87,12 @@ def use_language_workflow(context) -> None:
 
 
 def _complete(site, default: str, language: str) -> bool:
-    """Whether every source page (blocks, translatable, in the default
-    language's folder) has a translation in `language`, by search."""
+    """Whether every source item (translate.sources: pages with blocks,
+    files and images) has a translation in `language`, by search."""
     catalog = site.portal_catalog
     groups = {
         brain.TranslationGroup
-        for brain in catalog.unrestrictedSearchResults(
-            path="/".join(site[default].getPhysicalPath()),
-            Language=default,
-            object_provides={
-                "query": [IBlocks.__identifier__, ITranslatable.__identifier__],
-                "operator": "and",
-            },
-        )
+        for brain in translate.sources(site, default)
         if brain.portal_type != LANGUAGE_ROOT
     }
     if not groups:

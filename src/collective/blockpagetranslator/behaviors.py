@@ -1,7 +1,8 @@
 """The record machine translation keeps on a translation's own fields.
 
-A translated block records where it came from on the block itself, as Inka
-does (`@canonical`, and `@translation`: `{fingerprint, by}`; translate.py).
+A translated block records where it came from on the block itself, as an
+editor's Translate can (`@canonical`, and `@translation`: `{fingerprint,
+by}`; translate.py).
 A page's own title and description aren't blocks, so their record is this
 field: for each, the fingerprint of the source text it was translated from
 and of the text written. It is hidden from the edit form, and goes wherever

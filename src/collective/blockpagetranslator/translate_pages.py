@@ -179,7 +179,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         description="Translate named pages with a translator of their own.",
     )
     parser.add_argument("zope_conf")
-    parser.add_argument("site", help="the site's path, e.g. /lecc")
+    parser.add_argument("site", help="the site's path, e.g. /Plone")
     parser.add_argument(
         "pages", nargs="+", help="page paths in the site, e.g. /en/about-us"
     )

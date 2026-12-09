@@ -1,4 +1,4 @@
-"""A form's options in a translation (#644, decision 6, option b).
+"""A form's options in a translation.
 
 A form block keeps its questions in `subblocks`. A choice question's options
 are either a plain list (`input_values`: each option is both what people read

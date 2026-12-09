@@ -60,7 +60,7 @@ def test_a_machine_translation_is_made_in_its_folder_s_translation(templates):
 
 
 def test_a_translation_a_person_makes_takes_the_source_s_id(portal, templates):
-    # Inka's and Volto's Translate name the page from its translated title.
+    # Volto's Translate names the page from its translated title.
     footer = api.content.create(templates, "Document", id="footer", title="Footer")
     fr_templates = ITranslationManager(templates).add_translation("fr")
     assert path(fr_templates) == "fr/templates"

@@ -4,7 +4,7 @@ So a page can link to a page's translation before it is made: machine
 translation writes the link (translate.py), and the translation, whenever it
 is made, takes that uid. Every translation made as plone.app.multilingual
 registers it takes it, whoever makes it: machine translation, or a person
-with Volto's or Inka's Translate. Its source is its group's page in the
+with Volto's Translate. Its source is its group's page in the
 site's default language.
 
 An item that existed before it was registered as a translation (linked as

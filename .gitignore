@@ -43,8 +43,3 @@ var/
 /venv/
 constraints*.txt
 requirements*.txt
-
-# Shared template fixtures, exported from the inka mock API at test time
-# (tests/distribution_fixture.py). A build artifact of the markdown fixtures in
-# tests-playwright/fixtures/site-root — never committed, so it cannot go stale.
-/tests/distribution/

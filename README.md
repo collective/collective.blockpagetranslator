@@ -21,18 +21,18 @@ this translates whole pages, and keeps them translated.
   block's `searchableText` through an HTML-to-text transform itself, this
   package does, before the value reaches any index (the catalog or an external
   one such as Elasticsearch).
-- **Each translated block records where it came from,** as Inka's Translate
-  records it: `@canonical`, the id of the source block (a translated block
+- **Each translated block records where it came from,** as an editor's
+  Translate can record it too: `@canonical`, the id of the source block (a translated block
   has an id of its own), and `@translation`: `{fingerprint, by}`. The
   fingerprint is that of the source block's search text when its translation
-  was written, the same value Inka computes; `by` is `"machine"` for this
-  package and `"manual"` for a person (Inka makes a block manual when an
-  editor changes its words). A changed source block is sent again; a manual
+  was written, the same value an editor computes; `by` is `"machine"` for
+  this package and `"manual"` for a person (an editor makes a block manual
+  when a person changes its words). A changed source block is sent again; a manual
   one never is. A result is written only if the source still has the
   fingerprint it was sent with, so a job never overwrites an edit made while
   it ran.
 - **Every block has an id of its own, at every depth, and an object list's
-  items keep theirs,** as Inka's Translate does: a block in any region (every
+  items keep theirs,** as an editor's Translate does: a block in any region (every
   list in a `blocks_layout`, whatever its name) gets a new id, while an
   object list's items keep the source's, because other fields name them by id
   (a form's rules, the keys its answers are filed under). Each records
@@ -40,7 +40,7 @@ this translates whole pages, and keeps them translated.
   plone.restapi's indexer doesn't visit (a region in another object, an
   object list) are found from the guide to a block's ids in its search text:
   an empty element naming each one (`data-regions`, and `data-list` with
-  `data-id-field`), which Inka writes whether the block has words or not. It
+  `data-id-field`), which the editor writes whether the block has words or not. It
   is never sent to a translator.
 - **Words that are values stay as they are.** A list of words can be what
   is stored as well as what people read, such as a form's plain options, each
@@ -54,9 +54,16 @@ this translates whole pages, and keeps them translated.
 - **The page's own title and description** are translated with its blocks.
   Their record is a hidden field of the translation (`machine_translation`,
   the `collective.blockpagetranslator.machine_translation` behavior, which the
-  profile adds to every type with blocks): what each was translated from, and
-  what was written. One whose text is no longer what was written is a
-  person's, and left alone.
+  profile adds to every type with blocks, and to File and Image): what each
+  was translated from, and what was written. One whose text is no longer what
+  was written is a person's, and left alone.
+- **Files and images are translated too.** A File or Image has no blocks:
+  its title and description are translated, and its file is its source's,
+  the same stored file rather than a copy, set each time its translation is
+  written or dated current. A file a person put on a translation is theirs,
+  and left alone. Not plone.app.multilingual's language independent fields,
+  which are kept the same from any translation to every other: a file put on
+  a translation would replace its source's.
 - **A folder can keep its contents' ids.** Set `keep_ids` to true in a
   folder's `machine_translation` record, and every translation of an item in
   it is at the same path in its language's folder: /en/templates/footer's
@@ -236,8 +243,7 @@ field (the hidden record): machine translation writes only what is its own.
   translation (nothing in it copied from the source: no `@canonical` block,
   no recorded field) is theirs: it is never written to, moved or deleted.
 - A frontend can tell visitors a page is machine translated: any block with
-  `@translation.by` set to `"machine"` (Inka's frontend guide, "A translated
-  block's record").
+  `@translation.by` set to `"machine"`.
 
 ## Status
 

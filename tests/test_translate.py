@@ -1,5 +1,5 @@
 """Translating a page into its translations: what is sent, what is written,
-and what is left alone (#644's tests, against a fake translator)."""
+and what is left alone (against a fake translator)."""
 
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator import translate
@@ -115,7 +115,7 @@ def test_a_block_a_person_rewrote_is_theirs(page):
     translate.translate_item(page, Fake())
     t = fr(page)
     # As the editor's save writes it: the field, its searchableText, and the
-    # record Inka makes a person's.
+    # record an editor makes a person's.
     own_id = next(i for i, b in t.blocks.items() if b["@canonical"] == "a")
     mine = translated.block(t, "a")
     t.blocks = {

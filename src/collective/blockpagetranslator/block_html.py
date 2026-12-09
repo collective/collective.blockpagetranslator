@@ -1,8 +1,8 @@
 """A block's searchableText HTML: read into pieces, and a translation of it
 written back into a block.
 
-The HTML is the format Inka writes when a frontend asks for it (Inka's
-frontend guide, "Search text as HTML, for translation"):
+The HTML is the format an editor that knows the blocks' schemas writes on
+save:
 
 - each field is a top-level element whose `data-field` is the field's path in
   the block, as a JSON Pointer writes it without its leading slash: object
@@ -57,8 +57,8 @@ class Piece:
 
 def fingerprint(html: str) -> str:
     """What a translation was made from: a hash of the source's search text,
-    as Inka computes it for the blocks it translates (sourceFingerprint, in
-    @volto-hydra/helpers), so both record the same value: two 32-bit FNV-style
+    as an editor that translates blocks itself computes it, so both record the
+    same value: two 32-bit FNV-style
     hashes over the text's UTF-16 code units, 16 hex characters."""
     data = html.encode("utf-16-le")
     a, b = 0x811C9DC5, 0x01000193
@@ -117,7 +117,7 @@ _GUIDE_ELEMENT = re.compile(r"<[a-zA-Z][^>]*\sdata-(?:regions|list)=")
 
 
 def guide(html: str) -> list[Container]:
-    """The containers `html` names: Inka's guide to a block's ids, in a
+    """The containers `html` names: the guide to a block's ids, in a
     block's search text whether it has words or not. Search text written as
     plain words names none."""
     if not (marked(html) or _GUIDE_ELEMENT.search(html)):
@@ -138,7 +138,7 @@ def fields_html(html: str) -> str:
     fields' words as they were written: what a translator is sent."""
     out = _ADDITIONAL.sub("", _GUIDE.sub("", html))
     if guide(out):
-        raise ValueError(f"a guide element not written as Inka writes one: {html!r}")
+        raise ValueError(f"a guide element not in the format's form: {html!r}")
     return out
 
 
