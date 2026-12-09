@@ -26,6 +26,7 @@ from AccessControl.SecurityManagement import getSecurityManager
 from AccessControl.SecurityManagement import newSecurityManager
 from AccessControl.SecurityManagement import setSecurityManager
 from AccessControl.SpecialUsers import system as system_user
+from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.settings import machine_languages
@@ -121,24 +122,31 @@ def _page(uid: str):
     return page
 
 
-def _read(site_path: str, uid: str):
-    """The site's translator, the page's language, and what each machine
-    language needs (a person's blocks and fields are never planned)."""
+def _read(
+    site_path: str,
+    uid: str,
+    translate_text=None,
+    languages: list[str] | None = None,
+    again: bool = False,
+):
+    """The translator (the site's unless given), the page's language, and
+    what each machine language (or each of `languages`) needs; a person's
+    blocks and fields are never planned. `again`: translate.plan."""
 
     def read(site):
-        translate_text = translator()
-        if translate_text is None:
+        chosen = translate_text if translate_text is not None else translator()
+        if chosen is None:
             return None, None, {}
         page = _page(uid)
         source = ILanguage(page).get_language()
         planned = {}
-        for language in machine_languages():
+        for language in languages if languages is not None else machine_languages():
             if language == source:
                 continue
-            plan = translate.plan(page, language)
+            plan = translate.plan(page, language, again=again)
             if plan.texts or follow.out_of_date(page, language):
                 planned[language] = plan
-        return translate_text, source, planned
+        return chosen, source, planned
 
     return in_site(site_path, read, commit=False)
 
@@ -180,21 +188,50 @@ def _translate_all(
     return results
 
 
+def _spend(site_path: str, uid: str, translate_text, planned: dict) -> bool:
+    """Count what is about to be sent against the site's monthly budget
+    (budget.py); False, and logged, when it would pass the cap."""
+    characters = sum(len(html) for plan in planned.values() for _, html in plan.texts)
+    if not characters or budget.is_free(translate_text):
+        return True
+    if in_site(site_path, lambda site: budget.spend(site, characters), commit=True):
+        return True
+    logger.warning(
+        "not translating %s: its %d characters would pass the month's %s",
+        uid,
+        characters,
+        budget.SETTING,
+    )
+    return False
+
+
 def translate_page(
-    site_path: str, uid: str, deadline: float, *, retry: bool
+    site_path: str,
+    uid: str,
+    deadline: float,
+    *,
+    retry: bool,
+    translate_text=None,
+    languages: list[str] | None = None,
+    again: bool = False,
 ) -> dict[str, dict]:
     """Translate the page `uid` into each machine language whose translation
     isn't manual; nothing written after `deadline` (time.monotonic()). Run in
     a thread of its own. Returns each language's report; a language missing
     from it was left for the sweep. With `retry` (a save: its editor waits
     for it), a write that meets a conflict runs again until the deadline;
-    without (the sweep: nobody waits), the ConflictError is raised at once."""
-    translate_text, source, planned = _read(site_path, uid)
+    without (the sweep: nobody waits), the ConflictError is raised at once.
+    `translate_text`, `languages` and `again` are for named pages
+    (translate_pages.py): another translator than the site's, into those
+    languages, its machine blocks sent again."""
+    translate_text, source, planned = _read(
+        site_path, uid, translate_text, languages, again
+    )
     # A machine language with nothing to write is current: recorded so, or a
     # sweep would find it stale again (its source saved with no change).
     unwritten = [
         language
-        for language in machine_languages()
+        for language in (languages or machine_languages())
         if language != source and language not in planned
     ]
     if translate_text is not None and unwritten:
@@ -208,6 +245,8 @@ def translate_page(
             deadline=deadline,
         )
     if not planned:
+        return {}
+    if not _spend(site_path, uid, translate_text, planned):
         return {}
     results = _translate_all(translate_text, source, planned, uid, deadline)
     if not results or time.monotonic() > deadline:

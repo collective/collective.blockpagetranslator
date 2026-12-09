@@ -1,8 +1,8 @@
-"""A translation's blocks are copies under new ids at every depth, as Inka's
-Translate makes them (cloneBlocksForTranslation): every block in a region and
-every item of an object list, each with `@canonical` naming its source. The
-backend has no schema: the search text names each container whose items have
-ids (Inka's frontend guide, "Search text as HTML, for translation"):
+"""A translation's blocks are copies at every depth, each with `@canonical`
+naming its source: every block in a region under a new id, every item of an
+object list under its own (a form's rules name its questions by their ids).
+The backend has no schema: the search text names each container whose items
+have ids:
 
 - `<div data-regions="box"></div>`: the object at that path holds `blocks`,
   and every list in its `blocks_layout` names keys of them;
@@ -153,7 +153,7 @@ def table():
     }
 
 
-def test_object_list_items_at_any_depth_have_new_ids_and_their_source_s(page):
+def test_object_list_items_at_any_depth_keep_their_ids_and_record_them(page):
     put(page, t=table())
     translate.translate_item(page, Fake())
     out = translated.block(fr(page), "t")
@@ -166,7 +166,9 @@ def test_object_list_items_at_any_depth_have_new_ids_and_their_source_s(page):
     ]:
         item = at(out, path)
         assert item["@canonical"] == source, path
-        assert item[id_field] not in ("r1", "r2", "c1", "c2", "s"), path
+        # A translation is a page of its own: an item's id can be the
+        # source's, and whatever names it (a form's rules) still finds it.
+        assert item[id_field] == source, path
     # The words are written where the source's were.
     assert at(out, "table/rows/0/cells/0/value") == "FR Header"
     assert at(out, "table/rows/1/cells/0/blocks/0/text") == "FR Cell"
@@ -214,11 +216,11 @@ def test_a_region_the_indexer_does_not_visit_and_what_its_blocks_hold(page):
     assert form["@canonical"] == "f"
     (question,) = form["subblocks"]
     assert question["@canonical"] == "q1"
-    assert question["field_id"] != "q1"
+    assert question["field_id"] == "q1"
     assert question["label"] == "FR Name"
 
 
-def test_a_block_with_no_words_has_its_items_new_ids_and_nothing_is_sent(page):
+def test_a_block_with_no_words_keeps_its_items_ids_and_nothing_is_sent(page):
     put(
         page,
         f={
@@ -233,7 +235,7 @@ def test_a_block_with_no_words_has_its_items_new_ids_and_nothing_is_sent(page):
     assert fake.sent == [[field("title", "Nested")]]
     items = translated.block(fr(page), "f")["subblocks"]
     assert [i["@canonical"] for i in items] == ["q1", "q2"]
-    assert len({i["field_id"] for i in items} | {"q1", "q2"}) == 4
+    assert [i["field_id"] for i in items] == ["q1", "q2"]
 
 
 def test_the_guide_is_not_sent_to_the_translator(page):

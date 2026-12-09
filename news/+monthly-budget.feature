@@ -1,0 +1,1 @@
+A site's monthly character budget (`monthly_characters`, empty for no cap): characters sent to a translator that costs are counted in the site before each send, and at the cap nothing more is sent until the next month; `translate-pages` refuses a run over what is left, and its dry run says what is left. Upgrade 1004 adds the record and nothing else.

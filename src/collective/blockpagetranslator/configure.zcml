@@ -89,4 +89,13 @@
       handler=".setuphandlers.copy_language_independent_fields"
       />
 
+  <genericsetup:upgradeStep
+      title="The monthly character budget"
+      description="Adds collective.blockpagetranslator.monthly_characters, empty (no cap), and nothing else"
+      profile="collective.blockpagetranslator:default"
+      source="1003"
+      destination="1004"
+      handler=".setuphandlers.add_budget_record"
+      />
+
 </configure>

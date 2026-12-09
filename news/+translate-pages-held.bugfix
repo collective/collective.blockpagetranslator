@@ -1,0 +1,1 @@
+`translate-pages` holds the site's claim for its whole run (`sweep.held`), renewed and with the web server kept up, so a run longer than a claim is no longer taken over by a sweep half-way.

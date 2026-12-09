@@ -3,7 +3,9 @@ a save, and a new language.
 
 A batch finds the stale pages, then translates them, one at a time, for
 about BATCH_SECONDS, each page in short transactions of its own
-(page_translation). One batch at a time
+(page_translation). The batch's time only decides whether to start another
+page: a page has PAGE_SECONDS of its own (a long page into several languages,
+its requests split and retried, can take longer than a batch). One batch at a time
 per site: a claim on the site, in the database, so the web servers' timers
 (timer.py) never translate side by side. Its holder renews it, from a thread
 of its own, for as long as it runs, however long that is; a claim not renewed
@@ -47,6 +49,7 @@ logger = logging.getLogger("collective.blockpagetranslator")
 
 CLAIM = "collective.blockpagetranslator.sweep"
 BATCH_SECONDS = 10.0
+PAGE_SECONDS = 60.0
 CLAIM_SECONDS = 300.0
 # A page changed this recently is being translated by its save (on_save.py):
 # a sweep beside it would write the same page. The next round takes it if
@@ -380,7 +383,10 @@ def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
                 break
             try:
                 done = translate_page(
-                    site_path, uid, deadline=time.monotonic() + seconds, retry=False
+                    site_path,
+                    uid,
+                    deadline=time.monotonic() + PAGE_SECONDS,
+                    retry=False,
                 )
             except ConflictError:
                 conflicted.append(path)  # editors are saving: a later round

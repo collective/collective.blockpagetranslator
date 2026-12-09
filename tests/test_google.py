@@ -1,0 +1,181 @@
+"""The Google translator: Cloud Translation Basic (v2), called with HTML.
+
+Against the package's fake of Google's v2 endpoint on localhost
+(fake_google.py): no test calls Google.
+The key is plone.app.multilingual's "Google Translation API Key"
+(plone.google_translation_key), so a site has one place for it.
+"""
+
+from collective.blockpagetranslator import settings
+from collective.blockpagetranslator import translators
+from collective.blockpagetranslator.fake_google import FakeGoogle
+from plone import api
+
+import logging
+import pytest
+
+
+KEY = "test-key-1234"
+
+
+@pytest.fixture
+def google(monkeypatch):
+    monkeypatch.delenv(translators.GOOGLE_URL_SETTING, raising=False)
+    with FakeGoogle() as fake:
+        monkeypatch.setattr(translators, "GOOGLE_URL", fake.url)
+        waits = []
+        monkeypatch.setattr(translators, "wait", waits.append)
+        fake.waits = waits
+        yield fake
+
+
+def test_every_text_is_sent_as_html_with_the_languages_and_the_key(google):
+    out = translators.google(["<p>One</p>", "<p>Two</p>"], "en", "fr", key=KEY)
+
+    assert out == ["<p>fr:One</p>", "<p>fr:Two</p>"]
+    (request,) = google.requests
+    assert request["body"] == {
+        "q": ["<p>One</p>", "<p>Two</p>"],
+        "source": "en",
+        "target": "fr",
+        "format": "html",
+    }
+    assert request["headers"]["X-Goog-Api-Key"] == KEY
+    assert KEY not in request["path"]
+
+
+def test_the_endpoint_can_be_set_for_a_process(monkeypatch):
+    """So a Plone a CI starts can use the fake (fake_google.py)."""
+    with FakeGoogle() as fake:
+        monkeypatch.setenv(translators.GOOGLE_URL_SETTING, fake.url)
+
+        out = translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert out == ["<p>fr:One</p>"]
+    assert len(fake.requests) == 1
+
+
+def test_many_texts_are_sent_in_requests_of_at_most_128(google):
+    texts = [f"<p>{n}</p>" for n in range(300)]
+
+    out = translators.google(texts, "en", "fr", key=KEY)
+
+    assert out == [text.replace("<p>", "<p>fr:", 1) for text in texts]
+    assert [len(r["body"]["q"]) for r in google.requests] == [128, 128, 44]
+
+
+def test_long_texts_are_sent_in_requests_of_about_5000_characters(google):
+    texts = ["<p>" + "a" * 2000 + "</p>" for _ in range(4)]
+
+    out = translators.google(texts, "en", "fr", key=KEY)
+
+    assert out == [text.replace("<p>", "<p>fr:", 1) for text in texts]
+    assert [len(r["body"]["q"]) for r in google.requests] == [2, 2]
+
+
+def test_a_text_longer_than_a_request_is_sent_on_its_own(google):
+    texts = ["<p>short</p>", "<p>" + "a" * 6000 + "</p>", "<p>short</p>"]
+
+    out = translators.google(texts, "en", "fr", key=KEY)
+
+    assert out == [text.replace("<p>", "<p>fr:", 1) for text in texts]
+    assert [len(r["body"]["q"]) for r in google.requests] == [1, 1, 1]
+
+
+def test_a_rate_limit_or_server_error_is_tried_again_after_a_wait(google):
+    google.error(429, "Rate Limit Exceeded")
+    google.error(503, "Service Unavailable")
+
+    out = translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert out == ["<p>fr:One</p>"]
+    assert len(google.requests) == 3
+    assert len(google.waits) == 2
+    assert google.waits[0] < google.waits[1]
+
+
+def test_one_that_keeps_failing_raises_after_the_last_attempt(google):
+    for _ in range(translators.GOOGLE_ATTEMPTS):
+        google.error(503, "Service Unavailable")
+
+    with pytest.raises(translators.TranslatorError, match="Service Unavailable"):
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert len(google.requests) == translators.GOOGLE_ATTEMPTS
+
+
+def test_another_client_error_raises_at_once_with_google_s_message(google):
+    google.error(400, "API key not valid. Please pass a valid API key.")
+
+    with pytest.raises(translators.TranslatorError) as raised:
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert "API key not valid" in str(raised.value)
+    assert KEY not in str(raised.value)
+    assert len(google.requests) == 1
+    assert google.waits == []
+
+
+def test_a_reply_missing_translations_raises_rather_than_writing_nothing(google):
+    google.reply(200, {"data": {"translations": [{"translatedText": "fr:one"}]}})
+
+    with pytest.raises(translators.TranslatorError):
+        translators.google(["<p>One</p>", "<p>Two</p>"], "en", "fr", key=KEY)
+
+
+def test_the_characters_sent_are_logged(google, caplog):
+    caplog.set_level(logging.INFO, logger="collective.blockpagetranslator")
+
+    translators.google(["<p>One</p>", "<p>Two</p>"], "en", "fr", key=KEY)
+
+    assert "20 characters" in caplog.text
+    assert KEY not in caplog.text
+
+
+@pytest.fixture
+def site(multilingual):
+    portal = multilingual["portal"]
+    api.portal.set_registry_record(
+        "collective.blockpagetranslator.translator", "google"
+    )
+    return portal
+
+
+def test_a_site_s_google_translator_uses_plone_app_multilingual_s_key(site, google):
+    api.portal.set_registry_record("plone.google_translation_key", KEY)
+
+    translate = settings.translator()
+
+    assert translate(["<p>One</p>"], "en", "fr") == ["<p>fr:One</p>"]
+    assert google.requests[0]["headers"]["X-Goog-Api-Key"] == KEY
+
+
+def test_with_no_key_machine_translation_is_off_and_says_why(site, caplog):
+    caplog.set_level(logging.WARNING, logger="collective.blockpagetranslator")
+
+    assert settings.translator() is None
+    assert "plone.google_translation_key" in caplog.text
+
+
+def test_the_stub_needs_no_key(site):
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "stub")
+
+    assert settings.translator() is translators.stub
+
+
+def test_the_fake_translates_inside_each_field_as_google_does(google):
+    # Text outside the markup isn't a field's: the package refuses it, so a
+    # fake answering that way couldn't be used end to end.
+    html = (
+        '<div data-field="title">Title</div>'
+        '<div data-field="body"><p>Some <strong>bold</strong> words</p></div>'
+        '<div data-field="name" translate="no">LECC</div>'
+    )
+
+    (out,) = translators.google([html], "en", "fr", key=KEY)
+
+    assert out == (
+        '<div data-field="title">fr:Title</div>'
+        '<div data-field="body"><p>fr:Some <strong>bold</strong> words</p></div>'
+        '<div data-field="name" translate="no">LECC</div>'
+    )

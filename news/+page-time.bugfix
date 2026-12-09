@@ -1,0 +1,1 @@
+The sweep gives each page a minute of its own (`PAGE_SECONDS`), not what is left of its batch, so a page slower than a batch is no longer dropped every round.

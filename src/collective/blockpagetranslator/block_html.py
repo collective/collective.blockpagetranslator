@@ -17,7 +17,12 @@ frontend guide, "Search text as HTML, for translation"):
   never written back;
 - an empty element that names a container is a guide to the block's ids
   (`guide`): it has no words, is never sent to a translator, and is not a
-  field.
+  field;
+- `data-labels`, an additional attribute of a field that is an item of a
+  list of words, says the words are values: a translation keeps them, and
+  puts `{label, value}` at the item's position in the object list at that
+  path, the translated words the label; `data-switch` names a field turned on
+  to use them. Neither is sent to a translator.
 
 So writing back needs no block schema: the paths and positions say where each
 piece goes.
@@ -46,6 +51,8 @@ class Piece:
     path: list[str]
     format: str  # "text", "slate" or "reference"
     element: Any  # the lxml element holding it
+    labels: list[str] | None = None  # data-labels: where its labels go
+    switch: list[str] | None = None  # data-switch: turned on to use them
 
 
 def fingerprint(html: str) -> str:
@@ -123,10 +130,13 @@ _GUIDE = re.compile(
 )
 
 
+_ADDITIONAL = re.compile(r' data-(?:labels|switch)="[^"]*"')
+
+
 def fields_html(html: str) -> str:
-    """`html` without its guide, its fields as they were written: what a
-    translator is sent."""
-    out = _GUIDE.sub("", html)
+    """`html` without its guide or its fields' additional attributes, its
+    fields' words as they were written: what a translator is sent."""
+    out = _ADDITIONAL.sub("", _GUIDE.sub("", html))
     if guide(out):
         raise ValueError(f"a guide element not written as Inka writes one: {html!r}")
     return out
@@ -143,7 +153,18 @@ def pieces(html: str) -> list[Piece]:
             raise ValueError(
                 f"an element with no data-field: {lxml_html.tostring(element)!r}"
             )
-        found.append(Piece(_path(pointer), element.get("data-format", "text"), element))
+        labels, switch = element.get("data-labels"), element.get("data-switch")
+        if switch is not None and labels is None:
+            raise ValueError(f"{pointer}: data-switch with no data-labels to switch on")
+        found.append(
+            Piece(
+                _path(pointer),
+                element.get("data-format", "text"),
+                element,
+                None if labels is None else _path(labels),
+                None if switch is None else _path(switch),
+            )
+        )
     return found
 
 
@@ -205,6 +226,41 @@ def _slate(element, source: list) -> list:
     if stray:
         raise ValueError(f"text outside any slate element: {stray!r}")
     return [n for n in value if "children" in n]
+
+
+def _set(block: dict, path: list[str], value) -> None:
+    node: Any = block
+    for part in path[:-1]:
+        node = node[int(part)] if isinstance(node, list) else node[part]
+    node[path[-1]] = value
+
+
+def labelled(block: dict, source: dict, html: str) -> dict:
+    """`block`, a translation written back from the source block `source`,
+    with the words `html` (the source's search text) marks as values put back:
+    the source's words where they were, and each list of labels
+    (`data-labels`) made afresh, `{label, value}` in the words' order, the
+    translated words the labels; `data-switch` on."""
+    out = deepcopy(block)
+    made: dict[tuple, list] = {}
+    for piece in pieces(html):
+        if piece.labels is None:
+            continue
+        parent, key = _parent_and_key(out, piece.path)
+        if not isinstance(key, int):
+            raise ValueError(
+                f"{'/'.join(piece.path)}: data-labels on a field that isn't a list item"
+            )
+        source_parent, _ = _parent_and_key(source, piece.path)
+        label, value = parent[key], source_parent[key]
+        parent[key] = value
+        labels = made.setdefault(tuple(piece.labels), [])
+        labels.append({"label": label, "value": value})
+        if piece.switch is not None:
+            _set(out, piece.switch, True)
+    for path, labels in made.items():
+        _set(out, list(path), labels)
+    return out
 
 
 def write_back(block: dict, html: str) -> dict:

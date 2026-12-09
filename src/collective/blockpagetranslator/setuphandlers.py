@@ -2,6 +2,7 @@
 whose pages have blocks: a translation is of its source's type, and machine
 translation writes the record into it."""
 
+from collective.blockpagetranslator import budget
 from collective.blockpagetranslator.settings import TRANSLATED_IDS
 from collections.abc import Callable
 from plone import api
@@ -49,7 +50,18 @@ def add_translated_ids_setting(context) -> None:
     )
 
 
-# The 1003 upgrade writes to every translation, on a site a sweep may be
+def add_budget_record(context) -> None:
+    """The 1003 → 1004 upgrade: the monthly budget's record (budget.py),
+    empty. Only it: importing the registry again would empty the site's
+    translator and languages."""
+    registry = getUtility(IRegistry)
+    if budget.SETTING not in registry:
+        registry.records[budget.SETTING] = Record(
+            field.Int(title="Characters a month", required=False)
+        )
+
+
+# The 1002 → 1003 upgrade writes to every translation, on a site a sweep may be
 # writing to: in transactions of this many sources, each retried this many
 # times when a sweep's write conflicts with it.
 BATCH = 50

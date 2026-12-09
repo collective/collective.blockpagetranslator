@@ -31,15 +31,26 @@ this translates whole pages, and keeps them translated.
   one never is. A result is written only if the source still has the
   fingerprint it was sent with, so a job never overwrites an edit made while
   it ran.
-- **Every block and item has an id of its own, at every depth,** as Inka's
-  Translate gives them: a block in any region (every list in a
-  `blocks_layout`, whatever its name) and every item of an object list, each
-  with `@canonical` naming its source. With no schema, the containers that
+- **Every block has an id of its own, at every depth, and an object list's
+  items keep theirs,** as Inka's Translate does: a block in any region (every
+  list in a `blocks_layout`, whatever its name) gets a new id, while an
+  object list's items keep the source's, because other fields name them by id
+  (a form's rules, the keys its answers are filed under). Each records
+  `@canonical`, naming its source. With no schema, the containers that
   plone.restapi's indexer doesn't visit (a region in another object, an
   object list) are found from the guide to a block's ids in its search text:
   an empty element naming each one (`data-regions`, and `data-list` with
   `data-id-field`), which Inka writes whether the block has words or not. It
   is never sent to a translator.
+- **Words that are values stay as they are.** A list of words can be what
+  is stored as well as what people read, such as a form's plain options, each
+  the answer it submits. Each such word's element says so with an additional
+  attribute: `data-labels`, the path of an object list beside it, and
+  optionally `data-switch`, the path of a field that turns those labels on.
+  The translation keeps the source's words, writes `{label, value}` pairs to
+  `data-labels` (the translated words the labels, the source's the values) and
+  turns `data-switch` on, so a form submits the same answers in every
+  language. Neither attribute is sent to a translator.
 - **The page's own title and description** are translated with its blocks.
   Their record is a hidden field of the translation (`machine_translation`,
   the `collective.blockpagetranslator.machine_translation` behavior, which the
@@ -81,10 +92,14 @@ this translates whole pages, and keeps them translated.
   results written in one short transaction of their own; what isn't done in
   a few seconds is left for the sweep, an endpoint called on a schedule
   (Setup, below).
-- **Translators** are named utilities: plone.app.multilingual's
-  `IExternalTranslationService` where it is available (Google, and the
-  services collective.translators adds), and a pseudo-localising translator
-  for trying a site in a language before paying for one.
+- **Translators:** Google Cloud Translation Basic (v2), sent each page's
+  HTML in as few requests as its limits allow, retried on rate limits and
+  server errors; and a pseudo-localising translator for trying a site in a
+  language before paying for one. A translator that fails raises: nothing is
+  written, and the page stays stale for the sweep. plone.app.multilingual's
+  `IExternalTranslationService` (10.0, with the services
+  collective.translators adds) can come later as another translator: its
+  own Google service sends one text per request.
 
 ## Also
 
@@ -114,10 +129,25 @@ Its settings are in the site's registry:
 
 - `collective.blockpagetranslator.translator`: the translator, which turns
   machine translation on. `stub` marks each field `[<language>] `, to try a
-  site in a language before paying for one. Empty: off.
+  site in a language before paying for one. `google` uses Google Cloud
+  Translation, with the site's key in plone.app.multilingual's "Google
+  Translation API Key" (`plone.google_translation_key`, its control panel);
+  with no key, translation is off, and the log says so. Empty: off.
 - `collective.blockpagetranslator.machine_languages`: the languages pages are
   machine-translated into, from the site's default language. A language not
   listed is translated by people, or not at all.
+- `collective.blockpagetranslator.monthly_characters`: at most this many
+  characters a calendar month (UTC) sent to a translator that costs (any but
+  the stub), counted in the site before each send. At the cap nothing more
+  is sent, by a save, the sweep or `translate-pages`, until the next month or
+  a higher cap; the log says why. Empty: no cap. A site installed before it
+  gets it from the 1004 upgrade.
+
+For tests, `collective.blockpagetranslator.fake_google` stands in for
+Google's endpoint (`python -m collective.blockpagetranslator.fake_google
+[port]` prints its URL); set `BLOCKPAGETRANSLATOR_GOOGLE_URL` to it in the
+environment of a Plone under test. It answers each field's words with the
+language before them (`<p>fr:One</p>`), its markup kept.
 
 Translation happens in the web servers, with no background queue:
 
@@ -128,10 +158,20 @@ Translation happens in the web servers, with no background queue:
   translator that fails or is slow never fails the save, and what isn't done
   is left stale for the sweep.
 - **The sweep.** A timer in each web server translates stale pages, one at a
-  time, every `BLOCKPAGETRANSLATOR_SWEEP_SECONDS`. A claim on the site keeps
+  time, every `BLOCKPAGETRANSLATOR_SWEEP_SECONDS`; a page has up to a minute
+  of its own, however much of the batch is left. A claim on the site keeps
   it to one web server at a time; a page changed in the last 30 seconds is
   left to its save. `translate-all <zope.conf> <site path>` runs the same
   sweep from a shell, to fill a new language.
+- **Named pages.** `translate-pages <zope.conf> <site path> <page path>...
+  --translator google [--language fr] [--max-characters 100000]
+  [--dry-run]` translates
+  only those pages, with that translator, whatever the site's: to try a paid
+  translator on a few pages while the site's stays the stub. Their machine
+  blocks are sent again; a person's are still theirs. The characters are
+  counted first and a run over the cap sends nothing; it prints what was sent
+  and an estimate of its cost, and holds the sweep's claim while it runs.
+  `--dry-run` only counts, page by page: no key needed, nothing sent.
 
 Set `BLOCKPAGETRANSLATOR_SWEEP_SECONDS` on the web server's start command
 only, never in the app's environment: the release, an import and every

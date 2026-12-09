@@ -25,15 +25,20 @@ So:
   translation written over it, so a field the HTML doesn't hold (a link's
   address, an image) follows the source. A block with no text is copied; a
   block the source no longer has goes.
-- **Every block and object-list item has an id of its own, at any depth,**
-  as Inka's Translate gives them (cloneBlocksForTranslation), each with
-  `@canonical` naming its source. A block plone.restapi's indexer visits (in
+- **Every block has an id of its own, at any depth; an object list's items
+  keep theirs,** as Inka's Translate does (cloneBlocksForTranslation), each
+  with `@canonical` naming its source. Other fields name a list's items by
+  id (a form's rules, the keys its answers are filed under), so those stay
+  the same in every language. A block plone.restapi's indexer visits (in
   `blocks` and `data.blocks`) is found again by its `@canonical`; everything
   else in a block (a region in another object, an object list's items) is
   found by the block's search text, which names each container whose items
-  have ids (block_html.guide): there is no schema here. Its ids are a fixed
-  function of the translation, the block and where they are, so they stay
-  the same each time the block is written.
+  have ids (block_html.guide): there is no schema here. A block's new ids
+  are a fixed function of the translation, the block and where they are, so
+  they stay the same each time the block is written.
+- **Words that are values stay the source's** (`data-labels` on their
+  fields, block_html.labelled): a form's plain options are what it submits,
+  so the translated words become their labels instead.
 - **A result is written only for the source it was made from.** `plan` reads
   what to send, `apply` writes the results; a block whose source changed in
   between is refused, so a long job never writes over an edit made meanwhile.
@@ -285,8 +290,9 @@ def translation_of(source, language: str):
 
 
 def _translation(source, language: str, create: bool):
-    """`source`'s translation into `language`. One made here takes the
-    source's workflow state."""
+    """`source`'s translation into `language`. One made here takes its
+    source's workflow state; add_translation copies its language-independent
+    fields, the publishing dates among them (language_independent.py)."""
     manager = ITranslationManager(source)
     if manager.has_translation(language):
         return manager.get_translation(language)
@@ -303,6 +309,7 @@ def _translation(source, language: str, create: bool):
         record = _record(translation)
         record[ID] = translation.getId()
         setattr(translation, FIELD, record)
+    translation.reindexObject()
     state = api.content.get_state(source, default=None)
     if state is not None and api.content.get_state(translation, default=None) != state:
         api.content.transition(translation, to_state=state)
@@ -325,10 +332,11 @@ def _page_field_is_machine(translation, key: str) -> bool | None:
     return block_html.fingerprint(current) == record["written"]
 
 
-def plan(source, language: str) -> Plan:
+def plan(source, language: str, *, again: bool = False) -> Plan:
     """What to send to translate `source` into `language`: each block and page
     field whose source changed since machine translation wrote it, or that
-    has no translation yet; never a person's."""
+    has no translation yet; never a person's. With `again`, every machine
+    one too (another translator's words for the same source)."""
     translation = _translation(source, language, create=False)
     planned = Plan()
     if translation is not None and made_by_hand(translation):
@@ -340,7 +348,7 @@ def plan(source, language: str) -> Plan:
         ours = _page_field_is_machine(translation, key)
         if ours is False:
             continue
-        if ours and record[key[len(PAGE_KEY) :]]["source"] == fingerprint:
+        if ours and not again and record[key[len(PAGE_KEY) :]]["source"] == fingerprint:
             continue
         planned.texts.append((key, html))
         planned.fingerprints[key] = fingerprint
@@ -353,7 +361,10 @@ def plan(source, language: str) -> Plan:
             target = translated[block_id][1]
             if _a_person_s(target):
                 continue
-            if (target.get("@translation") or {}).get("fingerprint") == fingerprint:
+            if (
+                not again
+                and (target.get("@translation") or {}).get("fingerprint") == fingerprint
+            ):
                 continue
         planned.texts.append((block_id, block_html.fields_html(html)))
         planned.fingerprints[block_id] = fingerprint
@@ -394,7 +405,7 @@ class _Builder:
         elif html and source_id in self.results:
             translated = self.results[source_id]
             out = {
-                **block_html.write_back(source, translated),
+                **self.written(source, translated),
                 "searchableText": translated,
                 "@translation": {
                     "fingerprint": self.current[source_id],
@@ -405,7 +416,7 @@ class _Builder:
             # Translated already, from this source: the source's other fields
             # (a link, an image) with the translation's words.
             out = {
-                **block_html.write_back(source, target["searchableText"]),
+                **self.written(source, target["searchableText"]),
                 "searchableText": target["searchableText"],
                 "@translation": dict(record),
             }
@@ -431,16 +442,26 @@ class _Builder:
             out_holder["blocks_layout"] = _layout(holder.get("blocks_layout"), ids)
         return own_id, out
 
+    @staticmethod
+    def written(source: dict, translated: str) -> dict:
+        """The source block with the translation's words, its values kept."""
+        return block_html.labelled(
+            block_html.write_back(source, translated),
+            source,
+            source["searchableText"],
+        )
+
     def mint(self, source_id: str, where: str, old: str) -> str:
         """The id in this translation of the item `old` of the container at
         `where` in the source block `source_id`."""
         return str(uuid.uuid5(NAMESPACE, f"{self.uid}/{source_id}/{where}/{old}"))
 
     def rekey(self, out: dict, source_id: str, guide: list) -> None:
-        """Give the items of each container `guide` names in `out` (a copy
-        of the source block `source_id`) ids of their own, deepest first, so
-        each path is read before a container above it changes its keys. The
-        regions plone.restapi visits are built block by block (`blocks`)."""
+        """Give the blocks of each region `guide` names in `out` (a copy of
+        the source block `source_id`) ids of their own, deepest first, so each
+        path is read before a container above it changes its keys; an object
+        list's items keep theirs, with `@canonical`. The regions plone.restapi
+        visits are built block by block (`blocks`)."""
         # The objects holding the regions the indexer visits: the block, its data.
         visited = [path[:-1] for path, _ in _containers(out)]
         for container in sorted(guide, key=lambda c: len(c.path), reverse=True):
@@ -449,12 +470,13 @@ class _Builder:
             node = _at(out, container.path)
             where = "/".join(container.path)
             if container.kind == "list":
+                # Its items keep their ids: other fields name them (a form's
+                # rules, its answers' keys), and on another page the same id
+                # names another item.
                 ids = [item[container.id_field] for item in node]
                 _unique(ids, f"{source_id}: {where}")
                 for item in node:
-                    old = item[container.id_field]
-                    item[container.id_field] = self.mint(source_id, where, old)
-                    item["@canonical"] = old
+                    item["@canonical"] = item[container.id_field]
                 continue
             blocks = node["blocks"]
             ids = {}

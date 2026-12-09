@@ -1,0 +1,1 @@
+Words marked as values (`data-labels`, optionally `data-switch`, on their fields in the search text) stay the source's in a translation, the translated words written as their `{label, value}` labels: a form's plain options submit the same answers in every language.
