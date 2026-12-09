@@ -1,0 +1,1 @@
+A script waiting to hold the site (`sweep.held(..., wait=...)`) now gets the claim at the end of the sweep's current batch: it marks the claim wanted while it waits, and nobody else takes a claim that is freshly wanted. Before, the sweep took the claim again the moment a batch ended, so a waiter polling for it never got in.

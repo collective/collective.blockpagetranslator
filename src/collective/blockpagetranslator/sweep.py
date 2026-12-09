@@ -54,6 +54,12 @@ GRACE_SECONDS = 30.0
 
 # How often a holder waiting for the site looks again.
 WAIT_STEP_SECONDS = 0.5
+# A holder waiting marks the claim wanted, and refreshes the mark as it
+# waits: while the mark is this fresh, nobody else takes the claim, so the
+# sweep, which takes it again the moment a batch ends, yields to the waiter.
+# A mark not refreshed (its holder gave up or died) is let go.
+WANTED = CLAIM + ".wanted"
+WANTED_SECONDS = 30.0
 
 
 class SiteBusy(Exception):
@@ -73,8 +79,28 @@ def claim(site, now: float, by: str = "") -> bool:
     held = annotations.get(CLAIM)
     if held is not None and now - held["at"] < CLAIM_SECONDS:
         return False
+    wanted = annotations.get(WANTED)
+    if wanted is not None and now - wanted["at"] < WANTED_SECONDS:
+        if wanted["by"] != by:
+            return False  # someone is waiting for it: theirs first
+        annotations.pop(WANTED)
     annotations[CLAIM] = PersistentMapping(at=now, by=by)
     return True
+
+
+def want(site, now: float, by: str) -> None:
+    """Mark the site's claim wanted by `by`, waiting for it, at `now`: no one
+    else takes it while the mark is fresh (WANTED_SECONDS). Another waiter's
+    fresh mark is left: theirs came first. Commits with the caller's
+    transaction."""
+    annotations = IAnnotations(site)
+    wanted = annotations.get(WANTED)
+    if wanted is None:
+        annotations[WANTED] = PersistentMapping(at=now, by=by)
+    elif wanted["by"] == by or now - wanted["at"] >= WANTED_SECONDS:
+        # Only the mark itself changes, never the site's annotations.
+        wanted["at"] = now
+        wanted["by"] = by
 
 
 def renew(site, now: float, by: str) -> None:
@@ -92,6 +118,13 @@ def release(site, by: str = "") -> None:
     held = IAnnotations(site).get(CLAIM)
     if held is not None and held.get("by") == by:
         IAnnotations(site).pop(CLAIM)
+
+
+def unwant(site, by: str) -> None:
+    """Take back `by`'s mark: it waits no more."""
+    wanted = IAnnotations(site).get(WANTED)
+    if wanted is not None and wanted["by"] == by:
+        IAnnotations(site).pop(WANTED)
 
 
 class Lease:
@@ -150,7 +183,8 @@ class Lease:
 @contextmanager
 def held(site_path: str, wait: float = 0.0, on_wait: Callable[[], None] | None = None):
     """Hold the site's claim, so no sweep writes, while the block runs:
-    waiting up to `wait` seconds for a sweep's batch to end (`on_wait` is
+    waiting up to `wait` seconds for a sweep's batch to end, ahead of the
+    sweep's next batch (the claim is wanted meanwhile: want) (`on_wait` is
     called once, when it starts waiting), then SiteBusy. A claim lost meanwhile
     raises LostClaim when the block ends, unless the block raised: its error
     is the one its caller must see, and the loss is logged."""
@@ -159,10 +193,15 @@ def held(site_path: str, wait: float = 0.0, on_wait: Callable[[], None] | None =
     waiting = False
     while not lease.acquire():
         if time.monotonic() >= deadline:
+            if waiting:
+                in_site(site_path, lambda site: unwant(site, lease.by), commit=True)
             raise SiteBusy(f"{site_path}: a sweep holds it")
         if not waiting and on_wait is not None:
             on_wait()
         waiting = True
+        # Wanted: the sweep lets the claim go at its batch's end and doesn't
+        # take it again while this waits.
+        in_site(site_path, lambda site: want(site, time.time(), lease.by), commit=True)
         time.sleep(WAIT_STEP_SECONDS)
     try:
         yield
