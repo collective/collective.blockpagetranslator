@@ -215,8 +215,12 @@ def held(site_path: str, wait: float = 0.0, on_wait: Callable[[], None] | None =
 
 def stale_pages(site) -> list[tuple[str, str]]:
     """(path, uid) of each source page with a machine language to make or
-    update (its words, or anything else: follow.out_of_date), in path order;
-    not one changed in the last GRACE_SECONDS."""
+    update (its words, or anything else: follow.out_of_date), breadth first:
+    shallower pages first, then in path order. A language's top pages, and
+    the templates every page draws its layout from (two levels down), are
+    made before anything deeper; in path order a new language's templates came
+    near the end, and its pages failed until they were made. Not one changed
+    in the last GRACE_SECONDS."""
     if translator() is None:
         return []
     default = api.portal.get_registry_record("plone.default_language")
@@ -239,7 +243,7 @@ def stale_pages(site) -> list[tuple[str, str]]:
         else:
             continue
         found.append(("/".join(page.getPhysicalPath()), IUUID(page)))
-    return found
+    return sorted(found, key=lambda item: (item[0].count("/"), item[0]))
 
 
 def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:

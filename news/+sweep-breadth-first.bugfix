@@ -1,0 +1,1 @@
+The sweep translates breadth first: shallower pages before deeper ones, then in path order. A new language's top pages and its templates (two levels down) are made first; in path order its templates came near the end, and its pages failed until they were made.
