@@ -119,6 +119,9 @@ def test_a_change_with_no_new_words_is_found_and_written(site):
     page = site["en"]["page-0"]
     page.blocks = {**page.blocks, "img": {"@type": "image", "url": "/pic"}}
     page.blocks_layout = {"items": ["img", "a"]}
+    # Saved, as an editor's save and an import save: its date is the change.
+    page.notifyModified()
+    page.reindexObject()
     transaction.commit()
     outcome = sweep.batch(path(site), seconds=10)
     assert outcome["translated"] == ["/plone/en/page-0"]
