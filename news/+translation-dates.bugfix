@@ -1,1 +1,0 @@
-A new translation starts with its source's publishing dates (`effective`, `expires`); it was published with none, which Plone reports as 31 December 1969. After that its dates are its own. Translations made before keep theirs.

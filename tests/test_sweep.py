@@ -14,6 +14,8 @@ from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
 from zope.interface import alsoProvides
 
+from zope.annotation.interfaces import IAnnotations
+
 import pytest
 import threading
 import translated
@@ -117,6 +119,9 @@ def test_a_change_with_no_new_words_is_found_and_written(site):
     page = site["en"]["page-0"]
     page.blocks = {**page.blocks, "img": {"@type": "image", "url": "/pic"}}
     page.blocks_layout = {"items": ["img", "a"]}
+    # Saved, as an editor's save and an import save: its date is the change.
+    page.notifyModified()
+    page.reindexObject()
     transaction.commit()
     outcome = sweep.batch(path(site), seconds=10)
     assert outcome["translated"] == ["/plone/en/page-0"]
@@ -379,3 +384,111 @@ def test_an_error_in_the_held_block_is_the_one_raised(site, short_claims, monkey
     with pytest.raises(KeyError, match="the block's"), sweep.held(path(site)):
         time.sleep(1.0)  # a renewal finds the claim lost
         raise KeyError("the block's")
+
+
+# A sweep runs batch after batch, taking the claim again the moment it lets
+# it go: a holder polling for it never got in, and a deploy waited its whole
+# wait for a sweep of hours (2026-12-09). A holder waiting marks the claim
+# wanted: while the mark is fresh nobody else takes it, so the sweep yields at
+# its batch's end and the waiter takes it.
+
+
+def test_a_wanted_claim_is_the_waiter_s_next(site):
+    now = time.time()
+    sweep.want(site, now, by="waiter")
+    assert sweep.claim(site, now, by="sweep") is False
+    assert sweep.claim(site, now, by="waiter") is True
+    sweep.release(site, by="waiter")
+    # Taken: the mark is gone, and the sweep goes on.
+    assert sweep.claim(site, now, by="sweep") is True
+
+
+def test_a_mark_not_refreshed_is_let_go(site):
+    sweep.want(site, time.time() - sweep.WANTED_SECONDS - 1, by="gone")
+    assert sweep.claim(site, time.time(), by="sweep") is True
+
+
+def test_the_first_waiter_s_mark_stands(site):
+    now = time.time()
+    sweep.want(site, now, by="first")
+    sweep.want(site, now, by="second")
+    assert sweep.claim(site, now, by="second") is False
+    assert sweep.claim(site, now, by="first") is True
+
+
+def test_a_holder_waiting_marks_the_claim_wanted_and_takes_it_at_the_batch_s_end(
+    site, short_claims
+):
+    with sweep.held(path(site)):
+        with pytest.raises(sweep.SiteBusy), sweep.held(path(site), wait=1.0):
+            pass
+        transaction.begin()
+        # The waiter gave up: its mark is gone with it.
+        assert sweep.WANTED not in IAnnotations(site)
+
+
+def test_a_waiter_is_in_before_the_sweep_takes_the_claim_back(site, monkeypatch):
+    # The sweep's batch lets the claim go and its next batch takes it again
+    # at once: stand in for that gap with one that a poll every
+    # WAIT_STEP_SECONDS would miss, every time.
+    holder = sweep.Lease(path(site))
+    assert holder.acquire()
+    got_in = []
+
+    def wait_for_it():
+        with sweep.held(path(site), wait=30):
+            got_in.append(time.monotonic())
+
+    waiting = threading.Thread(target=wait_for_it)
+    waiting.start()
+    time.sleep(2 * sweep.WAIT_STEP_SECONDS)  # it has marked the claim wanted
+    holder.release()
+    # The sweep's next batch, at once: refused, the claim is wanted.
+    assert sweep.Lease(path(site)).acquire() is False
+    waiting.join(timeout=30)
+    assert got_in
+
+
+def test_shallower_pages_are_swept_first(site):
+    # Breadth first: a language's top pages, and the templates every page
+    # draws its layout from (two levels down), before anything deeper. In
+    # path order a new language's templates came near the end, and its pages
+    # failed for hours until they were made (2026-12-09).
+    with api.env.adopt_roles(["Manager"]):
+        deep = api.content.create(
+            site["en"], "Document", id="a-section", title="A section"
+        )
+        deeper = api.content.create(deep, "Document", id="a-page", title="A page")
+        deeper.blocks = {"a": card("Deep")}
+        deeper.blocks_layout = {"items": ["a"]}
+        deeper.reindexObject()
+        deep.blocks = {"a": card("Section")}
+        deep.blocks_layout = {"items": ["a"]}
+        deep.reindexObject()
+    transaction.commit()
+    paths = [p for p, _ in sweep.stale_pages(site)]
+    depths = [p.count("/") for p in paths]
+    assert depths == sorted(depths), paths
+    assert paths.index("/plone/en/a-section/a-page") == len(paths) - 1
+
+
+def test_what_a_site_finds_by_path_is_swept_first(site):
+    # The items in a folder that keeps its translations' ids are what a site
+    # finds by path: its templates, which every page draws its layout from.
+    # A language added has none of them until they are made, and its pages
+    # fail until then: they go before every other page, however deep.
+    with api.env.adopt_roles(["Manager"]):
+        folder = api.content.create(
+            site["en"], "Document", id="zz-templates", title="Templates"
+        )
+        folder.machine_translation = {"keep_ids": True}
+        layout = api.content.create(folder, "Document", id="a-layout", title="A layout")
+        for page in (folder, layout):
+            page.blocks = {"a": card(page.title)}
+            page.blocks_layout = {"items": ["a"]}
+            page.reindexObject()
+    transaction.commit()
+    paths = [p for p, _ in sweep.stale_pages(site)]
+    assert paths[:2] == ["/plone/en/zz-templates", "/plone/en/zz-templates/a-layout"], (
+        paths
+    )

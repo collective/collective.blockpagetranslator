@@ -103,6 +103,20 @@ this translates whole pages, and keeps them translated.
 
 ## Also
 
+- A translation's related items are the related pages in its language
+  (`related.py`): each related item's translation where it has one, else the
+  item itself. A page translated later is put in its place when its
+  translation is registered. Related items a person chose on a translation
+  are theirs.
+- A page's settings are the same in every language; only its words are
+  translated. Its publishing and expiry dates, "exclude from navigation",
+  subjects, table of contents, lead image, next/previous navigation,
+  versioning, creators and contributors are language-independent fields
+  (`language_independent.py`): plone.app.multilingual copies them to a new
+  translation and keeps them the same in every language. A site marks its own
+  types' settings the same way, with plone.app.multilingual's
+  `languageindependent` schema directive. Upgrading to 1003 gives existing
+  translations their source's values.
 - Turning an existing site into a multilingual one: plone.app.multilingual's
   setup with the site's languages, the content moved into the default
   language's folder and pages already in another language into theirs, and
@@ -127,7 +141,7 @@ Its settings are in the site's registry:
   the stub), counted in the site before each send. At the cap nothing more
   is sent, by a save, the sweep or `translate-pages`, until the next month or
   a higher cap; the log says why. Empty: no cap. A site installed before it
-  gets it from the 1003 upgrade.
+  gets it from the 1004 upgrade.
 
 For tests, `collective.blockpagetranslator.fake_google` stands in for
 Google's endpoint (`python -m collective.blockpagetranslator.fake_google

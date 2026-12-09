@@ -60,6 +60,7 @@ folder that keeps ids (ids.py) keep them.
 from Acquisition import aq_chain
 from Acquisition import aq_inner
 from Acquisition import aq_parent
+from collective.blockpagetranslator import related
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator.behaviors import FIELD
 from collective.blockpagetranslator.behaviors import ID
@@ -289,11 +290,9 @@ def translation_of(source, language: str):
 
 
 def _translation(source, language: str, create: bool):
-    """`source`'s translation into `language`. One made here starts with the
-    source's publishing dates and takes its workflow state: add_translation
-    copies only language-independent fields, and the transition sets no date
-    (only plone.restapi's @workflow does). After that the dates are the
-    translation's own."""
+    """`source`'s translation into `language`. One made here takes its
+    source's workflow state; add_translation copies its language-independent
+    fields, the publishing dates among them (language_independent.py)."""
     manager = ITranslationManager(source)
     if manager.has_translation(language):
         return manager.get_translation(language)
@@ -310,8 +309,6 @@ def _translation(source, language: str, create: bool):
         record = _record(translation)
         record[ID] = translation.getId()
         setattr(translation, FIELD, record)
-    translation.effective_date = source.effective_date
-    translation.expiration_date = source.expiration_date
     translation.reindexObject()
     state = api.content.get_state(source, default=None)
     if state is not None and api.content.get_state(translation, default=None) != state:
@@ -660,11 +657,28 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
     # Its source, by uid: what tells a source that is gone from a group the
     # catalog has lost it from (follow.remove_orphans).
     record[SOURCE_UID] = IUUID(source)
+    related.write(source, translation, language, record)
     setattr(translation, FIELD, record)
     if first_title:
         translation = _name(source, translation, language)
     translation.reindexObject()
     return {"translated": sorted(accepted), "refused": sorted(refused)}
+
+
+def mark_current(source, language: str) -> bool:
+    """Date `source`'s machine translation into `language` now, when writing
+    it would change nothing (its source saved with no change to translate): a
+    translation older than its source is stale (sweep.stale_pages), so it
+    would be found stale for ever. False for none, a person's, or one already
+    newer than its source."""
+    translation = translation_of(source, language)
+    if translation is None or made_by_hand(translation):
+        return False
+    if translation.modified() > source.modified():
+        return False
+    translation.notifyModified()
+    translation.reindexObject(idxs=["modified"])
+    return True
 
 
 def _name(source, translation, language: str):

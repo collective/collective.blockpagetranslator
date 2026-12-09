@@ -227,6 +227,23 @@ def translate_page(
     translate_text, source, planned = _read(
         site_path, uid, translate_text, languages, again
     )
+    # A machine language with nothing to write is current: recorded so, or a
+    # sweep would find it stale again (its source saved with no change).
+    unwritten = [
+        language
+        for language in (languages or machine_languages())
+        if language != source and language not in planned
+    ]
+    if translate_text is not None and unwritten:
+        in_site(
+            site_path,
+            lambda site: [
+                translate.mark_current(_page(uid), language) for language in unwritten
+            ],
+            commit=True,
+            attempts=ATTEMPTS if retry else 1,
+            deadline=deadline,
+        )
     if not planned:
         return {}
     if not _spend(site_path, uid, translate_text, planned):

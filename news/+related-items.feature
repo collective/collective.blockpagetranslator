@@ -1,0 +1,1 @@
+A translation's related items are the related pages in its language: each one's translation where it has one, else the item itself, switched to the translation when it is made later. Related items a person chose on a translation are kept.

@@ -31,6 +31,12 @@
       for="plone.app.multilingual.events.ITranslationRegisteredEvent"
       handler=".ids.keep_id_on_registration"
       />
+  <!-- A page translated after one that relates to it: the translations
+       relating to its source relate to it (related.py). -->
+  <subscriber
+      for="plone.app.multilingual.events.ITranslationRegisteredEvent"
+      handler=".related.on_registration"
+      />
 
   <!-- The sweep's timer, in the web server only (timer.py). -->
   <subscriber
@@ -75,11 +81,20 @@
       />
 
   <genericsetup:upgradeStep
-      title="The monthly character budget"
-      description="Adds collective.blockpagetranslator.monthly_characters, empty (no cap), and nothing else"
+      title="A translation's settings are its source's"
+      description="Each existing translation takes its source's language independent fields: publishing dates, navigation, subjects and the rest"
       profile="collective.blockpagetranslator:default"
       source="1002"
       destination="1003"
+      handler=".setuphandlers.copy_language_independent_fields"
+      />
+
+  <genericsetup:upgradeStep
+      title="The monthly character budget"
+      description="Adds collective.blockpagetranslator.monthly_characters, empty (no cap), and nothing else"
+      profile="collective.blockpagetranslator:default"
+      source="1003"
+      destination="1004"
       handler=".setuphandlers.add_budget_record"
       />
 

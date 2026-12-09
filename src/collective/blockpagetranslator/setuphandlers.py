@@ -4,11 +4,18 @@ translation writes the record into it."""
 
 from collective.blockpagetranslator import budget
 from collective.blockpagetranslator.settings import TRANSLATED_IDS
+from collections.abc import Callable
 from plone import api
+from plone.app.multilingual.interfaces import ILanguageIndependentFieldsManager
+from plone.app.multilingual.interfaces import ITranslatable
+from plone.app.multilingual.interfaces import ITranslationManager
 from plone.registry import field
 from plone.registry import Record
 from plone.registry.interfaces import IRegistry
+from ZODB.POSException import ConflictError
 from zope.component import getUtility
+
+import transaction
 
 
 BEHAVIOR = "collective.blockpagetranslator.machine_translation"
@@ -44,7 +51,7 @@ def add_translated_ids_setting(context) -> None:
 
 
 def add_budget_record(context) -> None:
-    """The 1002 → 1003 upgrade: the monthly budget's record (budget.py),
+    """The 1003 → 1004 upgrade: the monthly budget's record (budget.py),
     empty. Only it: importing the registry again would empty the site's
     translator and languages."""
     registry = getUtility(IRegistry)
@@ -52,3 +59,61 @@ def add_budget_record(context) -> None:
         registry.records[budget.SETTING] = Record(
             field.Int(title="Characters a month", required=False)
         )
+
+
+# The 1002 → 1003 upgrade writes to every translation, on a site a sweep may be
+# writing to: in transactions of this many sources, each retried this many
+# times when a sweep's write conflicts with it.
+BATCH = 50
+ATTEMPTS = 5
+
+
+def _copy_fields(portal, paths: list[str], default: str) -> None:
+    for path in paths:
+        source = portal.unrestrictedTraverse(path)
+        # The site root is in the default language too, and is no translation's
+        # source.
+        if not ITranslatable.providedBy(source) or source is portal:
+            continue
+        manager = ILanguageIndependentFieldsManager(source)
+        translations = ITranslationManager(source).get_translations()
+        for language, translation in translations.items():
+            if language == default:
+                continue
+            if manager.copy_fields(translation):
+                translation.reindexObject()
+
+
+def copy_language_independent_fields(
+    context,
+    batch_size: int = BATCH,
+    commit: Callable[[], None] = transaction.commit,
+    abort: Callable[[], None] = transaction.abort,
+) -> None:
+    """The 1002 → 1003 upgrade: each translation takes its source's language
+    independent fields (language_independent.py, and any a site marks), as one
+    made since has them. A translation made before was given none of them.
+    The source is the item in the site's default language.
+
+    It writes to every translation, and the site's sweep may be writing to them
+    meanwhile (for hours, while it translates a new language): so it commits
+    every `batch_size` sources, and a batch whose commit conflicts with a sweep
+    is read again and done again, up to ATTEMPTS times, then the conflict
+    stops it. It never waits for the sweep, so a release can always run it."""
+    default = api.portal.get_registry_record("plone.default_language")
+    portal = api.portal.get()
+    catalog = api.portal.get_tool("portal_catalog")
+    paths = [
+        brain.getPath() for brain in catalog.unrestrictedSearchResults(Language=default)
+    ]
+    for start in range(0, len(paths), batch_size):
+        batch = paths[start : start + batch_size]
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                _copy_fields(portal, batch, default)
+                commit()
+                break
+            except ConflictError:
+                abort()
+                if attempt == ATTEMPTS:
+                    raise

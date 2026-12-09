@@ -42,6 +42,9 @@ RECORD_SCHEMA = json.dumps({
         KEEP_IDS: {"type": "boolean"},
         SOURCE_UID: {"type": "string"},
         ID: {"type": "string"},
+        # What machine translation last wrote as related items (intids):
+        # related.py.
+        "related_items": {"type": "array", "items": {"type": "integer"}},
     },
     "additionalProperties": {
         "type": "object",
