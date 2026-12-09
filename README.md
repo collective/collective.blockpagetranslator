@@ -88,6 +88,15 @@ this translates whole pages, and keeps them translated.
 
 ## Also
 
+- A page's settings are the same in every language; only its words are
+  translated. Its publishing and expiry dates, "exclude from navigation",
+  subjects, table of contents, lead image, next/previous navigation,
+  versioning, creators and contributors are language-independent fields
+  (`language_independent.py`): plone.app.multilingual copies them to a new
+  translation and keeps them the same in every language. A site marks its own
+  types' settings the same way, with plone.app.multilingual's
+  `languageindependent` schema directive. Upgrading to 1003 gives existing
+  translations their source's values.
 - Turning an existing site into a multilingual one: plone.app.multilingual's
   setup with the site's languages, the content moved into the default
   language's folder and pages already in another language into theirs, and

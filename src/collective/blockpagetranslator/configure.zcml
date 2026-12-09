@@ -74,4 +74,13 @@
       handler=".setuphandlers.add_translated_ids_setting"
       />
 
+  <genericsetup:upgradeStep
+      title="A translation's settings are its source's"
+      description="Each existing translation takes its source's language independent fields: publishing dates, navigation, subjects and the rest"
+      profile="collective.blockpagetranslator:default"
+      source="1002"
+      destination="1003"
+      handler=".setuphandlers.copy_language_independent_fields"
+      />
+
 </configure>
