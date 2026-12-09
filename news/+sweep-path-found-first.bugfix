@@ -1,0 +1,1 @@
+The sweep translates first the items a site finds by path (in a folder that keeps its translations' ids: its templates), then breadth first. A language added gets its templates in the first batches, so its pages stop failing for want of them.

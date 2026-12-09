@@ -20,6 +20,7 @@ shell, for a new language.
 from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import keepalive
 from collective.blockpagetranslator import translate
+from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.translate import is_source
 from collective.blockpagetranslator.page_translation import translate_page
@@ -215,7 +216,9 @@ def held(site_path: str, wait: float = 0.0, on_wait: Callable[[], None] | None =
 
 def stale_pages(site) -> list[tuple[str, str]]:
     """(path, uid) of each source page with a machine language to make or
-    update (its words, or anything else: follow.out_of_date), breadth first:
+    update (its words, or anything else: follow.out_of_date). First the items
+    a site finds by path (in a folder that keeps its translations' ids: its
+    templates, which every page draws its layout from), then breadth first:
     shallower pages first, then in path order. A language's top pages, and
     the templates every page draws its layout from (two levels down), are
     made before anything deeper; in path order a new language's templates came
@@ -242,8 +245,14 @@ def stale_pages(site) -> list[tuple[str, str]]:
                 break
         else:
             continue
-        found.append(("/".join(page.getPhysicalPath()), IUUID(page)))
-    return sorted(found, key=lambda item: (item[0].count("/"), item[0]))
+        found.append((
+            not keeps_ids(page),
+            "/".join(page.getPhysicalPath()),
+            IUUID(page),
+        ))
+    # What a site finds by path first (its templates), then breadth first.
+    found.sort(key=lambda item: (item[0], item[1].count("/"), item[1]))
+    return [(path, uid) for _, path, uid in found]
 
 
 def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
