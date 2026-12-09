@@ -305,6 +305,57 @@ def stale_languages(site, page) -> list[str]:
     return _stale_in(brain, members.get(brain.TranslationGroup, {}), languages)
 
 
+def why_stale(site, path: str) -> dict[str, str]:
+    """Why the source page at `path` is stale, language by language: what
+    stale_pages found, in words, for the log of pages the sweep can't
+    finish."""
+    default = api.portal.get_registry_record("plone.default_language")
+    languages = [language for language in machine_languages() if language != default]
+    catalog = site.portal_catalog
+    [brain] = catalog.unrestrictedSearchResults(path={"query": path, "depth": 0})
+    page = brain._unrestrictedGetObject()
+    if brain.portal_type == LANGUAGE_ROOT:
+        return {
+            language: "the home page is out of date"
+            for language in languages
+            if _home_is_stale(brain, [language])
+        }
+    members = _translations(site, [brain.TranslationGroup], languages).get(
+        brain.TranslationGroup, {}
+    )
+    parents = catalog.unrestrictedSearchResults(
+        path={"query": path.rsplit("/", 1)[0], "depth": 0}
+    )
+    parent_group = parents[0].TranslationGroup if parents else None
+    parent_members = (
+        _translations(site, [parent_group], languages).get(parent_group, {})
+        if parent_group
+        else {}
+    )
+    reasons = {}
+    for language in languages:
+        member = members.get(language)
+        if not _is_stale(brain, member, parent_members, language):
+            continue
+        if member is None:
+            reasons[language] = "no translation"
+            continue
+        why = []
+        if member.modified < brain.modified:
+            plan = translate.plan(page, language)
+            nothing = not plan.texts and not follow.out_of_date(page, language)
+            why.append(
+                "older than its source" + (", with nothing to write" if nothing else "")
+            )
+        if _misplaced(member, parent_members, language):
+            why.append(
+                f"at {member.getPath()}, not in its folder's translation "
+                f"{parent_members[language].getPath()}"
+            )
+        reasons[language] = "; ".join(why)
+    return reasons
+
+
 def stale_pages(site) -> list[tuple[str, str]]:
     """(path, uid) of each source page with a machine language to make or
     update, found by search: by the catalog's translation groups and modified
@@ -430,11 +481,25 @@ def sweep(site_path: str, batch_seconds: float = BATCH_SECONDS) -> dict:
             )
             return {"translated": translated, "remaining": outcome["remaining"]}
         if not outcome["translated"]:
+            shown = outcome["remaining"][:20]
+            reasons = in_site(
+                site_path,
+                lambda site, shown=shown: {
+                    path: why_stale(site, path) for path in shown
+                },
+                commit=False,
+            )
             logger.warning(
-                "%s: %d page(s) could not be translated: %s",
+                "%s: %d page(s) could not be translated:\n%s",
                 site_path,
                 len(outcome["remaining"]),
-                ", ".join(outcome["remaining"][:20]),
+                "\n".join(
+                    f"  {path}: "
+                    + "; ".join(
+                        f"{language}: {why}" for language, why in why_by.items()
+                    )
+                    for path, why_by in reasons.items()
+                ),
             )
             return {"translated": translated, "remaining": outcome["remaining"]}
 
