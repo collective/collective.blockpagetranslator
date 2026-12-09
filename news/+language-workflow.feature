@@ -1,0 +1,1 @@
+A language is shown when it is ready: a new language's folder stays hidden from visitors while it is translated, and the sweep shows it once every page is in it. Editors can hide a language or set it to be translated again. The 1005 upgrade keeps existing languages as they were.

@@ -22,6 +22,7 @@ shell, for a new language.
 from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator import keepalive
+from collective.blockpagetranslator import languages
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.page_translation import translate_page
@@ -394,7 +395,11 @@ def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
             if done:
                 translated.append(path)
         remaining = [path for path, _ in in_site(site_path, stale_pages, commit=False)]
+        # A language being translated is shown once every page is in it.
+        shown = in_site(site_path, languages.show_ready, commit=True)
         outcome = {"translated": translated, "remaining": remaining}
+        if shown:
+            outcome["shown"] = shown
         if conflicted:
             outcome["conflicted"] = conflicted
         outcome.update({key: paths for key, paths in orphans.items() if paths})

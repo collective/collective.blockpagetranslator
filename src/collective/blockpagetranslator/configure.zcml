@@ -50,7 +50,7 @@
       description="Machine translation of block pages into the site's languages"
       directory="profiles/default"
       provides="Products.GenericSetup.interfaces.EXTENSION"
-      post_handler=".setuphandlers.add_record_behavior"
+      post_handler=".setuphandlers.post_install"
       />
 
   <!-- The record of a translation's own fields (behaviors.py), on every
@@ -96,6 +96,15 @@
       source="1003"
       destination="1004"
       handler=".setuphandlers.add_budget_record"
+      />
+
+  <genericsetup:upgradeStep
+      title="A language is shown when it is ready"
+      description="Each language's folder follows the language workflow, in the state it had: a language added later stays hidden until the sweep has translated every page into it"
+      profile="collective.blockpagetranslator:default"
+      source="1004"
+      destination="1005"
+      handler=".languages.use_language_workflow"
       />
 
 </configure>
