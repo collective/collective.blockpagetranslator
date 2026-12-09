@@ -129,24 +129,28 @@ def _read(
     languages: list[str] | None = None,
     again: bool = False,
 ):
-    """The translator (the site's unless given), the page's language, and
-    what each machine language (or each of `languages`) needs; a person's
-    blocks and fields are never planned. `again`: translate.plan."""
+    """The translator (the site's unless given), the page's language, what
+    each machine language (or each of `languages`) needs, and the languages
+    that need nothing; a person's blocks and fields are never planned.
+    `again`: translate.plan. Read in the site: the sweep's thread has none,
+    and outside a site there are no settings."""
 
     def read(site):
         chosen = translate_text if translate_text is not None else translator()
         if chosen is None:
-            return None, None, {}
+            return None, None, {}, []
         page = _page(uid)
         source = ILanguage(page).get_language()
-        planned = {}
+        planned, unwritten = {}, []
         for language in languages if languages is not None else machine_languages():
             if language == source:
                 continue
             plan = translate.plan(page, language, again=again)
             if plan.texts or follow.out_of_date(page, language):
                 planned[language] = plan
-        return chosen, source, planned
+            else:
+                unwritten.append(language)
+        return chosen, source, planned, unwritten
 
     return in_site(site_path, read, commit=False)
 
@@ -224,33 +228,39 @@ def translate_page(
     `translate_text`, `languages` and `again` are for named pages
     (translate_pages.py): another translator than the site's, into those
     languages, its machine blocks sent again."""
-    translate_text, source, planned = _read(
+    translate_text, source, planned, unwritten = _read(
         site_path, uid, translate_text, languages, again
     )
-    # A machine language with nothing to write is current: recorded so, or a
+    # A machine language with nothing to write is current: dated so, or a
     # sweep would find it stale again (its source saved with no change).
-    unwritten = [
-        language
-        for language in (languages or machine_languages())
-        if language != source and language not in planned
-    ]
+    dated = {}
     if translate_text is not None and unwritten:
-        in_site(
+        dated = in_site(
             site_path,
-            lambda site: [
-                translate.mark_current(_page(uid), language) for language in unwritten
-            ],
+            lambda site: {
+                language: {"dated": True}
+                for language in unwritten
+                if translate.mark_current(_page(uid), language)
+            },
             commit=True,
             attempts=ATTEMPTS if retry else 1,
             deadline=deadline,
         )
     if not planned:
-        return {}
+        return dated
     if not _spend(site_path, uid, translate_text, planned):
         return {}
     results = _translate_all(translate_text, source, planned, uid, deadline)
-    if not results or time.monotonic() > deadline:
-        return {}
+    if time.monotonic() > deadline:
+        logger.warning(
+            "translating %s ran out of time: %s left for the sweep",
+            uid,
+            ", ".join(sorted(planned)),
+        )
+        return dated
+    if not results:
+        # Each failed call is logged where it failed (_translate_all).
+        return dated
 
     def write(site):
         page = _page(uid)
@@ -267,4 +277,4 @@ def translate_page(
         deadline=deadline,
     )
     logger.info("translated %s: %s", uid, reports)
-    return reports
+    return {**dated, **reports}
