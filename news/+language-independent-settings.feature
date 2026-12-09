@@ -1,0 +1,1 @@
+A translation has its source's settings, and keeps them: publishing and expiry dates, "exclude from navigation", subjects, table of contents, lead image, next/previous navigation, versioning, creators and contributors are language independent. Upgrading to 1003 gives existing translations their source's values.
