@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dc-workflow description="A language's folder: hidden from visitors while its pages are translated, shown when they all are (the sweep shows a machine language; an editor shows one people translate), or hidden by an editor."
+             initial_state="translating" state_variable="review_state"
+             title="Language folder workflow" workflow_id="blockpagetranslator_language_workflow">
+  <permission>Access contents information</permission>
+  <permission>Modify portal content</permission>
+  <permission>View</permission>
+  <state state_id="translating" title="Translating">
+    <description>Being translated: editors see it, visitors don't, and it isn't in the language menu.</description>
+    <exit-transition transition_id="show" />
+    <exit-transition transition_id="hide" />
+    <permission-map acquired="False" name="Access contents information">
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+      <permission-role>Reader</permission-role>
+      <permission-role>Contributor</permission-role>
+      <permission-role>Reviewer</permission-role>
+    </permission-map>
+    <permission-map acquired="False" name="View">
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+      <permission-role>Reader</permission-role>
+      <permission-role>Contributor</permission-role>
+      <permission-role>Reviewer</permission-role>
+    </permission-map>
+    <permission-map acquired="False" name="Modify portal content">
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+    </permission-map>
+  </state>
+  <state state_id="published" title="Published">
+    <description>Shown: visitors see it, and it is in the language menu.</description>
+    <exit-transition transition_id="hide" />
+    <exit-transition transition_id="retranslate" />
+    <permission-map acquired="False" name="Access contents information">
+      <permission-role>Anonymous</permission-role>
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+      <permission-role>Reader</permission-role>
+      <permission-role>Contributor</permission-role>
+      <permission-role>Reviewer</permission-role>
+    </permission-map>
+    <permission-map acquired="False" name="View">
+      <permission-role>Anonymous</permission-role>
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+      <permission-role>Reader</permission-role>
+      <permission-role>Contributor</permission-role>
+      <permission-role>Reviewer</permission-role>
+    </permission-map>
+    <permission-map acquired="False" name="Modify portal content">
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+    </permission-map>
+  </state>
+  <state state_id="private" title="Private">
+    <description>Hidden by an editor: the sweep never shows it.</description>
+    <exit-transition transition_id="show" />
+    <exit-transition transition_id="retranslate" />
+    <permission-map acquired="False" name="Access contents information">
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+      <permission-role>Reader</permission-role>
+      <permission-role>Contributor</permission-role>
+      <permission-role>Reviewer</permission-role>
+    </permission-map>
+    <permission-map acquired="False" name="View">
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+      <permission-role>Reader</permission-role>
+      <permission-role>Contributor</permission-role>
+      <permission-role>Reviewer</permission-role>
+    </permission-map>
+    <permission-map acquired="False" name="Modify portal content">
+      <permission-role>Manager</permission-role>
+      <permission-role>Site Administrator</permission-role>
+      <permission-role>Owner</permission-role>
+      <permission-role>Editor</permission-role>
+    </permission-map>
+  </state>
+  <transition after_script="" before_script="" new_state="published" title="Show language" transition_id="show" trigger="USER">
+    <description>Show the language to visitors and in the language menu.</description>
+    <action category="workflow" icon="" url="%(content_url)s/content_status_modify?workflow_action=show">Show language</action>
+    <guard>
+      <guard-permission>Review portal content</guard-permission>
+    </guard>
+  </transition>
+  <transition after_script="" before_script="" new_state="private" title="Hide language" transition_id="hide" trigger="USER">
+    <description>Hide the language; the sweep won't show it again.</description>
+    <action category="workflow" icon="" url="%(content_url)s/content_status_modify?workflow_action=hide">Hide language</action>
+    <guard>
+      <guard-permission>Review portal content</guard-permission>
+    </guard>
+  </transition>
+  <transition after_script="" before_script="" new_state="translating" title="Translate again" transition_id="retranslate" trigger="USER">
+    <description>Hide the language until every page is translated in it again; the sweep then shows it.</description>
+    <action category="workflow" icon="" url="%(content_url)s/content_status_modify?workflow_action=retranslate">Translate again</action>
+    <guard>
+      <guard-permission>Review portal content</guard-permission>
+    </guard>
+  </transition>
+  <variable for_catalog="False" for_status="True" update_always="True" variable_id="action">
+    <description>Previous transition</description>
+    <default>
+      <expression>transition/getId|nothing</expression>
+    </default>
+    <guard>
+    </guard>
+  </variable>
+  <variable for_catalog="False" for_status="True" update_always="True" variable_id="actor">
+    <description>The ID of the user who performed the previous transition</description>
+    <default>
+      <expression>user/getId</expression>
+    </default>
+    <guard>
+    </guard>
+  </variable>
+  <variable for_catalog="False" for_status="True" update_always="True" variable_id="comments">
+    <description>Comment about the last transition</description>
+    <default>
+      <expression>python:state_change.kwargs.get('comment', '')</expression>
+    </default>
+    <guard>
+    </guard>
+  </variable>
+  <variable for_catalog="False" for_status="False" update_always="False" variable_id="review_history">
+    <description>Provides access to workflow history</description>
+    <default>
+      <expression>state_change/getHistory</expression>
+    </default>
+    <guard>
+      <guard-permission>Request review</guard-permission>
+      <guard-permission>Review portal content</guard-permission>
+    </guard>
+  </variable>
+  <variable for_catalog="False" for_status="True" update_always="True" variable_id="time">
+    <description>When the previous transition was performed</description>
+    <default>
+      <expression>state_change/getDateTime</expression>
+    </default>
+    <guard>
+    </guard>
+  </variable>
+</dc-workflow>

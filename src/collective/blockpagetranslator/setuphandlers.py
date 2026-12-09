@@ -3,6 +3,7 @@ whose pages have blocks: a translation is of its source's type, and machine
 translation writes the record into it."""
 
 from collective.blockpagetranslator import budget
+from collective.blockpagetranslator import languages
 from collective.blockpagetranslator.settings import TRANSLATED_IDS
 from collections.abc import Callable
 from plone import api
@@ -32,6 +33,13 @@ def add_record_behavior(context) -> None:
             # As the types control panel changes it, so the type's schema
             # is read again.
             fti.manage_changeProperties(behaviors=(*behaviors, BEHAVIOR))
+
+
+def post_install(context) -> None:
+    """The profile's post handler: the record behavior, and each language's
+    folder in the language workflow (languages.py) in the state it had."""
+    add_record_behavior(context)
+    languages.use_language_workflow(context)
 
 
 def add_translated_ids_setting(context) -> None:

@@ -143,6 +143,19 @@ Its settings are in the site's registry:
   a higher cap; the log says why. Empty: no cap. A site installed before it
   gets it from the 1004 upgrade.
 
+A language is shown when it is ready. Each language's folder follows the
+language workflow: **translating** (editors see it, visitors don't, so a
+frontend that lists the language folders a visitor can see leaves it out),
+**published** or **private**. A language added to the site starts
+translating: plone.app.multilingual publishes a new language's folder only by
+a transition called `publish`, and this workflow has none. The sweep shows a
+translating machine language once every source page has a translation in it;
+an editor shows a language people translate ("Show language"). An editor can
+hide a language ("Hide language": the sweep never shows a private one), or
+put it back to translating ("Translate again"), as before its translations
+are made again: it is shown when they all are. Installing the profile, or the
+1005 upgrade, keeps each language's folder in the state it had.
+
 For tests, `collective.blockpagetranslator.fake_google` stands in for
 Google's endpoint (`python -m collective.blockpagetranslator.fake_google
 [port]` prints its URL); set `BLOCKPAGETRANSLATOR_GOOGLE_URL` to it in the
