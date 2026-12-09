@@ -1,0 +1,1 @@
+An object list's items keep their ids in a translation, as Inka's Translate now does, so whatever names them by id still finds them: a form's rules, and the keys its answers are filed under.

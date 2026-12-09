@@ -31,15 +31,26 @@ this translates whole pages, and keeps them translated.
   one never is. A result is written only if the source still has the
   fingerprint it was sent with, so a job never overwrites an edit made while
   it ran.
-- **Every block and item has an id of its own, at every depth,** as Inka's
-  Translate gives them: a block in any region (every list in a
-  `blocks_layout`, whatever its name) and every item of an object list, each
-  with `@canonical` naming its source. With no schema, the containers that
+- **Every block has an id of its own, at every depth, and an object list's
+  items keep theirs,** as Inka's Translate does: a block in any region (every
+  list in a `blocks_layout`, whatever its name) gets a new id, while an
+  object list's items keep the source's, because other fields name them by id
+  (a form's rules, the keys its answers are filed under). Each records
+  `@canonical`, naming its source. With no schema, the containers that
   plone.restapi's indexer doesn't visit (a region in another object, an
   object list) are found from the guide to a block's ids in its search text:
   an empty element naming each one (`data-regions`, and `data-list` with
   `data-id-field`), which Inka writes whether the block has words or not. It
   is never sent to a translator.
+- **Words that are values stay as they are.** A list of words can be what
+  is stored as well as what people read, such as a form's plain options, each
+  the answer it submits. Each such word's element says so with an additional
+  attribute: `data-labels`, the path of an object list beside it, and
+  optionally `data-switch`, the path of a field that turns those labels on.
+  The translation keeps the source's words, writes `{label, value}` pairs to
+  `data-labels` (the translated words the labels, the source's the values) and
+  turns `data-switch` on, so a form submits the same answers in every
+  language. Neither attribute is sent to a translator.
 - **The page's own title and description** are translated with its blocks.
   Their record is a hidden field of the translation (`machine_translation`,
   the `collective.blockpagetranslator.machine_translation` behavior, which the
