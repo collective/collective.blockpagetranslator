@@ -1,0 +1,1 @@
+The 1003 upgrade commits in batches and does a batch again when it conflicts with a sweep, so it never waits for the sweep: a release can always run it.
