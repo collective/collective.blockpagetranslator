@@ -396,3 +396,25 @@ def test_shallower_pages_are_swept_first(site):
     depths = [p.count("/") for p in paths]
     assert depths == sorted(depths), paths
     assert paths.index("/plone/en/a-section/a-page") == len(paths) - 1
+
+
+def test_what_a_site_finds_by_path_is_swept_first(site):
+    # The items in a folder that keeps its translations' ids are what a site
+    # finds by path: its templates, which every page draws its layout from.
+    # A language added has none of them until they are made, and its pages
+    # fail until then: they go before every other page, however deep.
+    with api.env.adopt_roles(["Manager"]):
+        folder = api.content.create(
+            site["en"], "Document", id="zz-templates", title="Templates"
+        )
+        folder.machine_translation = {"keep_ids": True}
+        layout = api.content.create(folder, "Document", id="a-layout", title="A layout")
+        for page in (folder, layout):
+            page.blocks = {"a": card(page.title)}
+            page.blocks_layout = {"items": ["a"]}
+            page.reindexObject()
+    transaction.commit()
+    paths = [p for p, _ in sweep.stale_pages(site)]
+    assert paths[:2] == ["/plone/en/zz-templates", "/plone/en/zz-templates/a-layout"], (
+        paths
+    )
