@@ -13,6 +13,7 @@ until the upgrade step copies them across."""
 
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.language_independent import FIELDS
+from collective.blockpagetranslator.setuphandlers import ATTEMPTS
 from collective.blockpagetranslator.setuphandlers import (
     copy_language_independent_fields,
 )
@@ -25,6 +26,7 @@ from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
 from zope.interface import alsoProvides
+from ZODB.POSException import ConflictError
 from zope.lifecycleevent import modified
 
 import pytest
@@ -118,7 +120,74 @@ def test_the_upgrade_gives_existing_translations_their_source_settings(portal):
     french.subject = ()
     french.table_of_contents = False
     french.creators = ()
-    copy_language_independent_fields(portal)
+    copy_language_independent_fields(portal, commit=lambda: None, abort=lambda: None)
     assert settings(french) == settings(page)
     # Its words are its own.
     assert french.title == "FR A report"
+
+
+class Commits:
+    """Stands in for the transaction's commit: counts each one, and raises
+    ConflictError for the calls numbered in `conflicts` (1-based)."""
+
+    def __init__(self, conflicts=()):
+        self.conflicts = set(conflicts)
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.calls in self.conflicts:
+            raise ConflictError("a sweep wrote to the same translation")
+
+
+def batches(portal, size):
+    """How many batches of `size` the upgrade makes: one per `size` items in
+    the default language, which are more than the pages a test made."""
+    catalog = api.portal.get_tool("portal_catalog")
+    sources = len(catalog.unrestrictedSearchResults(Language="en"))
+    return -(-sources // size)
+
+
+def three_pages(portal):
+    pages = []
+    for n in range(3):
+        page = api.content.create(
+            portal["en"], "Document", id=f"p{n}", title=f"Page {n}"
+        )
+        page.exclude_from_nav = True
+        translate.translate_item(page, stub)
+        translate.translation_of(page, "fr").exclude_from_nav = False
+        pages.append(page)
+    return pages
+
+
+def test_the_upgrade_commits_in_batches(portal):
+    # It writes to every translation on a site a sweep may be writing to:
+    # small transactions, each of which a conflict costs little.
+    pages = three_pages(portal)
+    commits = Commits()
+    copy_language_independent_fields(
+        portal, batch_size=2, commit=commits, abort=lambda: None
+    )
+    assert commits.calls == batches(portal, 2) >= 2
+    assert all(translate.translation_of(p, "fr").exclude_from_nav for p in pages)
+
+
+def test_a_batch_that_conflicts_with_a_sweep_is_done_again(portal):
+    pages = three_pages(portal)
+    commits = Commits(conflicts={1})
+    copy_language_independent_fields(
+        portal, batch_size=2, commit=commits, abort=lambda: None
+    )
+    assert commits.calls == batches(portal, 2) + 1
+    assert all(translate.translation_of(p, "fr").exclude_from_nav for p in pages)
+
+
+def test_a_batch_that_keeps_conflicting_stops_the_upgrade(portal):
+    three_pages(portal)
+    commits = Commits(conflicts=set(range(1, 100)))
+    with pytest.raises(ConflictError):
+        copy_language_independent_fields(
+            portal, batch_size=2, commit=commits, abort=lambda: None
+        )
+    assert commits.calls == ATTEMPTS
