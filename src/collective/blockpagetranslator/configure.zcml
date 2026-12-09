@@ -31,6 +31,12 @@
       for="plone.app.multilingual.events.ITranslationRegisteredEvent"
       handler=".ids.keep_id_on_registration"
       />
+  <!-- A page translated after one that relates to it: the translations
+       relating to its source relate to it (related.py). -->
+  <subscriber
+      for="plone.app.multilingual.events.ITranslationRegisteredEvent"
+      handler=".related.on_registration"
+      />
 
   <!-- The sweep's timer, in the web server only (timer.py). -->
   <subscriber

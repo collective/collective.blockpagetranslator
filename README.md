@@ -88,6 +88,11 @@ this translates whole pages, and keeps them translated.
 
 ## Also
 
+- A translation's related items are the related pages in its language
+  (`related.py`): each related item's translation where it has one, else the
+  item itself. A page translated later is put in its place when its
+  translation is registered. Related items a person chose on a translation
+  are theirs.
 - A page's settings are the same in every language; only its words are
   translated. Its publishing and expiry dates, "exclude from navigation",
   subjects, table of contents, lead image, next/previous navigation,
