@@ -373,3 +373,26 @@ def test_a_waiter_is_in_before_the_sweep_takes_the_claim_back(site, monkeypatch)
     assert sweep.Lease(path(site)).acquire() is False
     waiting.join(timeout=30)
     assert got_in
+
+
+def test_shallower_pages_are_swept_first(site):
+    # Breadth first: a language's top pages, and the templates every page
+    # draws its layout from (two levels down), before anything deeper. In
+    # path order a new language's templates came near the end, and its pages
+    # failed for hours until they were made (2026-12-09).
+    with api.env.adopt_roles(["Manager"]):
+        deep = api.content.create(
+            site["en"], "Document", id="a-section", title="A section"
+        )
+        deeper = api.content.create(deep, "Document", id="a-page", title="A page")
+        deeper.blocks = {"a": card("Deep")}
+        deeper.blocks_layout = {"items": ["a"]}
+        deeper.reindexObject()
+        deep.blocks = {"a": card("Section")}
+        deep.blocks_layout = {"items": ["a"]}
+        deep.reindexObject()
+    transaction.commit()
+    paths = [p for p, _ in sweep.stale_pages(site)]
+    depths = [p.count("/") for p in paths]
+    assert depths == sorted(depths), paths
+    assert paths.index("/plone/en/a-section/a-page") == len(paths) - 1
