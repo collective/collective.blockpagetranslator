@@ -55,6 +55,7 @@ folder that keeps ids (ids.py) keep them.
 from Acquisition import aq_chain
 from Acquisition import aq_inner
 from Acquisition import aq_parent
+from collective.blockpagetranslator import related
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator.behaviors import FIELD
 from collective.blockpagetranslator.behaviors import ID
@@ -634,6 +635,7 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
     # Its source, by uid: what tells a source that is gone from a group the
     # catalog has lost it from (follow.remove_orphans).
     record[SOURCE_UID] = IUUID(source)
+    related.write(source, translation, language, record)
     setattr(translation, FIELD, record)
     if first_title:
         translation = _name(source, translation, language)
