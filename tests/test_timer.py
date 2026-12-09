@@ -63,3 +63,66 @@ def test_the_timer_sweeps_every_site(multilingual_functional, monkeypatch):
         assert translated.block(fr, "a")["title"] == "[fr] Imported"
     finally:
         running.stop()
+
+
+def test_the_timer_sweeps_when_it_starts(multilingual_functional, monkeypatch):
+    """A web server that suspends when idle (min. no machines running) may be
+    stopped again before its first interval is up: the timer sweeps as soon
+    as it starts, then every interval. One request that wakes the server is
+    enough: the sweep keeps it up (keepalive.py) until nothing is left."""
+    from collective.blockpagetranslator import sweep
+
+    monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
+    portal = multilingual_functional["portal"]
+    setRoles(portal, TEST_USER_ID, ["Manager"])
+    alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "")
+    page = api.content.create(portal["en"], "Document", id="waiting", title="Waiting")
+    page.blocks = {"a": card("Waiting")}
+    page.blocks_layout = {"items": ["a"]}
+    page.reindexObject()
+    api.portal.set_registry_record("collective.blockpagetranslator.translator", "stub")
+    transaction.commit()
+
+    monkeypatch.setenv(timer.SETTING, "3600")  # an hour: only the start sweeps
+    running = timer.start(None)
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            transaction.begin()
+            if ITranslationManager(portal["en"]["waiting"]).has_translation("fr"):
+                break
+            time.sleep(0.2)
+        transaction.begin()
+        assert ITranslationManager(portal["en"]["waiting"]).has_translation("fr")
+    finally:
+        running.stop()
+
+
+def test_a_resumed_server_sweeps_when_its_interval_has_passed_by_the_wall_clock(
+    monkeypatch,
+):
+    """A suspended machine's process resumes mid-wait, and its wait's clock
+    doesn't count the time it was suspended: the wall clock does."""
+    sweeps = []
+    monkeypatch.setattr(timer, "_sites", lambda: ["/plone"])
+    monkeypatch.setattr(timer, "sweep", sweeps.append)
+    monkeypatch.setattr(timer, "TICK_SECONDS", 0.05)
+    now = [1000.0]
+    monkeypatch.setattr(timer.time, "time", lambda: now[0])
+    monkeypatch.setenv(timer.SETTING, "300")
+    running = timer.start(None)
+    try:
+        deadline = time.monotonic() + 5
+        while not sweeps and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert sweeps == ["/plone"]  # at the start
+        time.sleep(0.2)
+        assert sweeps == ["/plone"]  # not again within the interval
+        now[0] += 301  # the machine was suspended for longer than the interval
+        deadline = time.monotonic() + 5
+        while len(sweeps) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert sweeps == ["/plone", "/plone"]
+    finally:
+        running.stop()
