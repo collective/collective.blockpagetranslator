@@ -51,7 +51,13 @@ this translates whole pages, and keeps them translated.
   `data-labels` (the translated words the labels, the source's the values) and
   turns `data-switch` on, so a form submits the same answers in every
   language. Neither attribute is sent to a translator.
-- **The page's own title and description** are translated with its blocks.
+- **The page's own fields of words** are translated with its blocks: its title,
+  its description, and every other plain text field (`TextLine`, `Text`) of its
+  schema and behaviors that isn't marked language independent, such as an
+  event's location. A text field that isn't words (an address, a code, a
+  rule) is marked `INotWords` (`fields.py`, which marks Plone's own; a site
+  marks its own the same way), and never sent.
+- **The record of the page's own fields:**
   Their record is a hidden field of the translation (`machine_translation`,
   the `collective.blockpagetranslator.machine_translation` behavior, which the
   profile adds to every type with blocks, and to File and Image): what each

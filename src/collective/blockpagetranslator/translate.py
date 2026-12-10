@@ -66,6 +66,7 @@ from collective.blockpagetranslator.behaviors import FIELD
 from collective.blockpagetranslator.behaviors import ID
 from collective.blockpagetranslator.behaviors import SOURCE_UID
 from collective.blockpagetranslator.behaviors import IMachineTranslation
+from collective.blockpagetranslator.fields import text_fields
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.ids import named_by_its_file
 from collective.blockpagetranslator.settings import machine_languages
@@ -98,7 +99,6 @@ MANUAL = "manual"
 
 # The page's own fields, translated with its blocks under these keys (a block
 # id never starts with "@").
-PAGE_FIELDS = ("title", "description")
 PAGE_KEY = "@page/"
 
 # Fixed for good: changing it changes the ids of every translation's nested
@@ -232,13 +232,14 @@ def _field_html(name: str, value: str) -> str:
 
 
 def _page_texts(obj) -> dict[str, str]:
-    """The page's own fields to translate, as HTML, by key. None for a
-    language folder: its title is its language's name."""
+    """The page's own fields of words to translate (fields.text_fields: its
+    title, description and every other text field of its schema), as HTML,
+    by key. None for a language folder: its title is its language's name."""
     if obj is None or ILanguageRootFolder.providedBy(obj):
         return {}
     return {
         f"{PAGE_KEY}{name}": html
-        for name in PAGE_FIELDS
+        for name in text_fields(obj)
         if (html := _field_html(name, getattr(obj, name, "") or ""))
     }
 
@@ -304,7 +305,7 @@ def made_by_hand(obj) -> bool:
     if ILanguageRootFolder.providedBy(obj):
         return False
     record = _record(obj)
-    if ID in record or any(name in record for name in PAGE_FIELDS):
+    if ID in record or any(name in record for name in text_fields(obj)):
         return False
     return not any(
         isinstance(block, dict) and block.get("@canonical")
