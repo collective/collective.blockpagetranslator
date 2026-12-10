@@ -219,6 +219,11 @@ any one whose load is low. So each batch is a request: the server doing a
 batch always has one open, and the chain goes on from whichever server did the
 last batch, whatever happens to the one that sent it.
 
+A batch's response sends a space every ten seconds while the batch runs (a
+proxy closes a request that sends nothing for a while), then the batch's
+outcome as JSON. The next batch gets the next 50 of the stale pages the last
+scan found, so it needn't scan; once they are done, the next batch scans again.
+
 - `BLOCKPAGETRANSLATOR_CHAIN_URL`: the site's address through the proxy,
   without the site's path (`http://app.internal`). Unset: no chain, and
   nothing is translated on save either.

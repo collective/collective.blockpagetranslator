@@ -18,6 +18,7 @@ from Products.CMFPlone.factory import addPloneSite
 from zope.interface import alsoProvides
 from zope.interface import noLongerProvides
 
+import json
 import pytest
 import requests
 import threading
@@ -299,3 +300,37 @@ def test_a_chain_passes_on_a_slice_of_what_is_left_and_scans_when_it_runs_out(
     # The first batch scans and passes on one of the two pages left; the
     # second has its list; the third scans again, for the last page.
     assert scans[:2] == [3, 1]
+
+
+def test_a_batch_s_response_sends_a_byte_now_and_then_while_it_works(
+    server, monkeypatch
+):
+    """A proxy closes a request that sends nothing for a while (Fly's: half
+    a minute to a minute), and a batch on a page with files takes longer:
+    its response starts at once, and a space goes out every so often until
+    the batch's outcome."""
+    portal = server["portal"]
+    stale_pages(portal, ["Slow"])
+    monkeypatch.setattr(chain, "TICK_SECONDS", 0.2)
+    batch = sweep.batch
+
+    def slow(*args, **kwargs):
+        time.sleep(1.5)
+        return batch(*args, **kwargs)
+
+    monkeypatch.setattr(sweep, "batch", slow)
+    monkeypatch.setattr(chain, "start", lambda *args, **kwargs: None)
+
+    started = time.monotonic()
+    response = requests.post(
+        batch_url(server), headers={chain.HEADER: SECRET}, timeout=60, stream=True
+    )
+    chunks = [
+        (time.monotonic() - started, chunk) for chunk in response.iter_content(None)
+    ]
+
+    assert response.status_code == 200
+    first_at, first = chunks[0]
+    assert first.strip() == b"" and first_at < 1.0  # before the batch is done
+    body = b"".join(chunk for _, chunk in chunks)
+    assert json.loads(body)["translated"]  # its outcome, after the spaces

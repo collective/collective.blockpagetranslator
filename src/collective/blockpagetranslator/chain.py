@@ -31,6 +31,8 @@ expires and the next start goes on.
 from collective.blockpagetranslator import sweep
 from Products.Five.browser import BrowserView
 from zope.component.hooks import getSite
+from zope.interface import implementer
+from ZPublisher.Iterators import IUnboundStreamIterator
 
 import hmac
 import json
@@ -54,6 +56,8 @@ VIEW = "blockpagetranslator-batch"
 # next batch takes those without scanning, and scans again once they are
 # done. Not all of them: on a big site the list is long.
 SLICE = 50
+# How often a batch's response sends a space while the batch runs.
+TICK_SECONDS = 10.0
 # How long a request waits for its batch: a batch has BATCH_SECONDS, and the
 # page it is on has up to PAGE_SECONDS of its own, beside two scans.
 TIMEOUT_SECONDS = 300.0
@@ -152,10 +156,11 @@ def on_server_start(event) -> None:
 
 class BatchView(BrowserView):
     """One batch on this site, for the chain: POST, with the chain's secret.
-    Responds with the batch's outcome once it is done; then, while pages are
-    stale, sends the next batch's request."""
+    The response starts at once and sends a space every TICK_SECONDS while
+    the batch runs (BatchStream), then the batch's outcome as JSON; then,
+    while pages are stale, the next batch's request is sent."""
 
-    def __call__(self) -> str:
+    def __call__(self):
         response = self.request.response
         if self.request.method != "POST":
             response.setStatus(405)
@@ -170,34 +175,58 @@ class BatchView(BrowserView):
         site_path = "/".join(getSite().getPhysicalPath())
         body = self.request.get("BODY") or b"{}"
         pages = json.loads(body).get("pages")
-        outcome = _batch_in_its_thread(site_path, pages)
-        going_on, next_pages = _next(site_path, pages, outcome)
-        if going_on:
-            start(site_path, pages=next_pages)
         response.setHeader("Content-Type", "application/json")
-        return json.dumps(outcome)
+        return BatchStream(site_path, pages)
 
 
-def _batch_in_its_thread(site_path: str, pages: list | None) -> dict:
-    """sweep.batch, in a thread with no transaction of its own (as it must
-    run), waited for."""
-    result: dict = {}
-    failure: list[BaseException] = []
+@implementer(IUnboundStreamIterator)
+class BatchStream:
+    """A batch's response, sent as the batch runs: a proxy closes a request
+    that sends nothing for a while (Fly's: half a minute to a minute), and a
+    batch on a page with files takes longer. Spaces (which JSON ignores)
+    every TICK_SECONDS, then the outcome.
 
-    def run() -> None:
+    The batch runs in a thread of its own with no transaction of its own (as
+    it must), started at once. The stream is sent after the request's
+    transaction has ended, and reads nothing of its database. A batch that
+    fails is logged with its error, and its outcome says so: the status has
+    gone out already; the chain ends there, until its next start."""
+
+    def __init__(self, site_path: str, pages: list | None):
+        self.site_path = site_path
+        self.pages = pages
+        self.outcome: dict = {}
+        self.done = threading.Event()
+        self.finished = False
+        threading.Thread(
+            target=self._run, name="blockpagetranslator-batch", daemon=True
+        ).start()
+
+    def _run(self) -> None:
         try:
-            result.update(
-                sweep.batch(site_path, sweep.BATCH_SECONDS, pages=pages, rescan=False)
+            self.outcome = sweep.batch(
+                self.site_path, sweep.BATCH_SECONDS, pages=self.pages, rescan=False
             )
         except BaseException as error:
-            failure.append(error)
+            logger.exception("a batch on %s failed", self.site_path)
+            self.outcome = {"error": repr(error)}
+        finally:
+            self.done.set()
 
-    worker = threading.Thread(target=run, name="blockpagetranslator-batch")
-    worker.start()
-    worker.join()
-    if failure:
-        raise failure[0]
-    return result
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> bytes:
+        if self.finished:
+            raise StopIteration
+        if not self.done.wait(TICK_SECONDS):
+            return b" "
+        self.finished = True
+        if "error" not in self.outcome:
+            going_on, next_pages = _next(self.site_path, self.pages, self.outcome)
+            if going_on:
+                start(self.site_path, pages=next_pages)
+        return json.dumps(self.outcome).encode()
 
 
 def _next(
