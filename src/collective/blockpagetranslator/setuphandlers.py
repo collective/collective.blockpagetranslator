@@ -1,6 +1,7 @@
 """The record of a translation's own fields (behaviors.py) goes on every type
-whose pages have blocks: a translation is of its source's type, and machine
-translation writes the record into it."""
+machine translation translates: every type plone.app.multilingual can
+translate, and every type with blocks. A translation is of its source's type,
+and machine translation writes the record into it."""
 
 from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import languages
@@ -21,18 +22,19 @@ import transaction
 
 BEHAVIOR = "collective.blockpagetranslator.machine_translation"
 BLOCKS = "volto.blocks"
-# Types with no blocks that machine translation translates: their title and
-# description, their file shared (translate._share_file).
-FILE_TYPES = ("File", "Image")
+# plone.app.multilingual's behavior: a type with it can be translated, so
+# machine translation translates it (translate.translated_type).
+TRANSLATABLE = "plone.translatable"
 
 
 def add_record_behavior(context) -> None:
-    """On install (the profile's post handler) and as the 1000 → 1001 upgrade.
-    A type added later with blocks needs the behavior too; machine translation
-    refuses to write into one without it."""
+    """On install (the profile's post handler), and as the 1000 → 1001,
+    1005 → 1006 and 1006 → 1007 upgrades. A type made translatable or given
+    blocks later needs the behavior too; machine translation refuses to write
+    into one without it."""
     for fti in api.portal.get_tool("portal_types").listTypeInfo():
         behaviors = list(getattr(fti, "behaviors", ()) or ())
-        wanted = BLOCKS in behaviors or fti.getId() in FILE_TYPES
+        wanted = BLOCKS in behaviors or TRANSLATABLE in behaviors
         if wanted and BEHAVIOR not in behaviors:
             # As the types control panel changes it, so the type's schema
             # is read again.
@@ -133,9 +135,13 @@ def copy_language_independent_fields(
 
 def translate_files(context) -> None:
     """The 1005 → 1006 upgrade: File and Image get the record behavior, so
-    they are translated (add_record_behavior), and each existing one is
-    indexed again as providing it, which is how the sweep finds them."""
+    they are translated (add_record_behavior). The sweep finds them as it
+    finds every translatable item (translate.sources): nothing to reindex."""
     add_record_behavior(context)
-    catalog = api.portal.get_tool("portal_catalog")
-    for brain in catalog.unrestrictedSearchResults(portal_type=list(FILE_TYPES)):
-        brain._unrestrictedGetObject().reindexObject(idxs=["object_provides"])
+
+
+def translate_every_type(context) -> None:
+    """The 1006 → 1007 upgrade: every translatable type gets the record
+    behavior (add_record_behavior), so folders and links are translated as
+    pages are, and each language has the same structure."""
+    add_record_behavior(context)
