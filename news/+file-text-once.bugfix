@@ -1,0 +1,1 @@
+A file shared by its translations has its text extracted once for all of them, not once for each: the File search-text indexer caches the text on the shared file. A new or replaced file is extracted as it's uploaded and once more for all its translations, instead of once per language.
