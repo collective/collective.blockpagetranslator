@@ -1,0 +1,1 @@
+The sweep runs when the web server starts, and whenever its interval has passed by the wall clock: a server that suspends when idle swept nothing when it was put back to sleep before its first interval was up, or resumed mid-wait.
