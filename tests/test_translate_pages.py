@@ -329,14 +329,14 @@ def test_google_with_no_key_is_refused_before_anything_is_sent(site, google):
 def test_the_command_s_options():
     options = translate_pages.parse([
         "zope.conf",
-        "/lecc",
+        "/Plone",
         "/en/a",
         "/en/b",
         "--translator",
         "google",
     ])
     assert options.zope_conf == "zope.conf"
-    assert options.site == "/lecc"
+    assert options.site == "/Plone"
     assert options.pages == ["/en/a", "/en/b"]
     assert options.translator == "google"
     assert options.language is None
@@ -381,6 +381,6 @@ def test_a_dry_run_still_refuses_what_could_never_run(site, recording):
 
 
 def test_the_dry_run_option():
-    argv = ["zope.conf", "/lecc", "/en/a", "--translator", "google"]
+    argv = ["zope.conf", "/Plone", "/en/a", "--translator", "google"]
     assert translate_pages.parse(argv).dry_run is False
     assert translate_pages.parse([*argv, "--dry-run"]).dry_run is True

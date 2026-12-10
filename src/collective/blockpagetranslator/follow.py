@@ -20,6 +20,7 @@ site's content without an editor's save, so the sweep finds each of these.
 
 from Acquisition import aq_base
 from collective.blockpagetranslator import translate
+from collective.blockpagetranslator.fields import text_fields
 from collective.blockpagetranslator.behaviors import SOURCE_UID
 from collective.blockpagetranslator.settings import machine_languages
 from plone import api
@@ -79,7 +80,7 @@ def _a_person_s_work(obj) -> bool:
         (getattr(obj, name, "") or "")
         and translate._page_field_is_machine(obj, f"{translate.PAGE_KEY}{name}")
         is False
-        for name in translate.PAGE_FIELDS
+        for name in text_fields(obj)
     )
 
 

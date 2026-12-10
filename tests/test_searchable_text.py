@@ -62,7 +62,7 @@ def test_a_block_without_searchable_text_is_indexed_as_before(portal):
 
 
 def test_inline_markup_stays_inside_its_word(portal):
-    # Only block elements (and line breaks) part words, as Inka's plain text does.
+    # Only block elements (and line breaks) part words, as an editor's plain text does.
     html = (
         '<div data-field="value" data-format="slate">'
         '<p>un<u>believ</u>able H<sub>2</sub>O re<a href="/x">ad</a></p>'

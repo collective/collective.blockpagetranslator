@@ -169,7 +169,7 @@ def test_the_fake_translates_inside_each_field_as_google_does(google):
     html = (
         '<div data-field="title">Title</div>'
         '<div data-field="body"><p>Some <strong>bold</strong> words</p></div>'
-        '<div data-field="name" translate="no">LECC</div>'
+        '<div data-field="name" translate="no">ACME</div>'
     )
 
     (out,) = translators.google([html], "en", "fr", key=KEY)
@@ -177,5 +177,5 @@ def test_the_fake_translates_inside_each_field_as_google_does(google):
     assert out == (
         '<div data-field="title">fr:Title</div>'
         '<div data-field="body"><p>fr:Some <strong>bold</strong> words</p></div>'
-        '<div data-field="name" translate="no">LECC</div>'
+        '<div data-field="name" translate="no">ACME</div>'
     )

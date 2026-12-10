@@ -107,4 +107,13 @@
       handler=".languages.use_language_workflow"
       />
 
+  <genericsetup:upgradeStep
+      title="Files and images are translated"
+      description="File and Image get the machine translation record, so each file and image has a translation in every machine language: its title and description translated, its file its source's"
+      profile="collective.blockpagetranslator:default"
+      source="1005"
+      destination="1006"
+      handler=".setuphandlers.translate_files"
+      />
+
 </configure>

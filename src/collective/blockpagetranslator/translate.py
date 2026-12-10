@@ -1,16 +1,16 @@
 """Translating a page into its translations, block by block.
 
 Each block's `searchableText` HTML is the source (block_html). A translated
-block records where it came from on the block, as Inka's Translate records it
-(Inka's frontend guide, "A translated block's record"):
+block records where it came from on the block, as an editor's Translate can
+record it too:
 
 - `@canonical`: the id of the source block. Each translated block has an id of
   its own: a block id names one block on one page.
 - `@translation`: `{fingerprint, by}`, the fingerprint of the source block's
   search text when its translation was written (block_html.fingerprint, the
-  same value Inka computes), and who wrote the words: "machine" for this step,
-  "manual" for a person. Inka makes a block "manual" when an editor changes
-  its words.
+  same value an editor computes), and who wrote the words: "machine" for this
+  step, "manual" for a person. An editor makes a block "manual" when a person
+  changes its words.
 
 So:
 
@@ -26,7 +26,7 @@ So:
   address, an image) follows the source. A block with no text is copied; a
   block the source no longer has goes.
 - **Every block has an id of its own, at any depth; an object list's items
-  keep theirs,** as Inka's Translate does (cloneBlocksForTranslation), each
+  keep theirs,** as an editor's Translate does, each
   with `@canonical` naming its source. Other fields name a list's items by
   id (a form's rules, the keys its answers are filed under), so those stay
   the same in every language. A block plone.restapi's indexer visits (in
@@ -66,7 +66,9 @@ from collective.blockpagetranslator.behaviors import FIELD
 from collective.blockpagetranslator.behaviors import ID
 from collective.blockpagetranslator.behaviors import SOURCE_UID
 from collective.blockpagetranslator.behaviors import IMachineTranslation
+from collective.blockpagetranslator.fields import text_fields
 from collective.blockpagetranslator.ids import keeps_ids
+from collective.blockpagetranslator.ids import named_by_its_file
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translated_ids
 from collective.blockpagetranslator.uids import translation_uid
@@ -82,7 +84,9 @@ from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.uuid.utils import uuidToObject
 from plone.base.interfaces import ILanguage
 from plone.i18n.normalizer.interfaces import IURLNormalizer
+from plone.namedfile.interfaces import INamedField
 from plone.restapi.behaviors import IBlocks
+from plone.rfc822.interfaces import IPrimaryFieldInfo
 from plone.uuid.interfaces import IUUID
 from zope.component import getUtility
 
@@ -95,7 +99,6 @@ MANUAL = "manual"
 
 # The page's own fields, translated with its blocks under these keys (a block
 # id never starts with "@").
-PAGE_FIELDS = ("title", "description")
 PAGE_KEY = "@page/"
 
 # Fixed for good: changing it changes the ids of every translation's nested
@@ -107,14 +110,42 @@ NAMESPACE = uuid.UUID("5d0a8c3e-2f4b-5e6a-9c1d-7b8e9f0a1b2c")
 Translator = Callable[[list[str], str, str], list[str]]
 
 
+def translated_type(obj) -> bool:
+    """Whether machine translation translates items like `obj`: a page with
+    blocks, or a type with the record behavior and no blocks (a File or an
+    Image: its title and description; setuphandlers.add_record_behavior)."""
+    return (
+        IBlocks.providedBy(obj) or IMachineTranslation.providedBy(obj)
+    ) and ITranslatable.providedBy(obj)
+
+
+def sources(site, default: str) -> list:
+    """The catalog's source items (is_source) in the default language's
+    folder, it included: pages with blocks, and the other types machine
+    translation translates (translated_type)."""
+    found = {}
+    for marker in (IBlocks, IMachineTranslation):
+        for brain in site.portal_catalog.unrestrictedSearchResults(
+            path="/".join(site[default].getPhysicalPath()),
+            Language=default,
+            object_provides={
+                "query": [marker.__identifier__, ITranslatable.__identifier__],
+                "operator": "and",
+            },
+        ):
+            found.setdefault(brain.getPath(), brain)
+    return list(found.values())
+
+
 def is_source(obj) -> bool:
     """A page translation starts from: one in the site's default language,
     inside that language's folder (plone.app.multilingual makes a translation
     in the translated parent, so one of a page outside every language folder
     would be made beside it). The default language's folder is one too: it
     holds the home page's blocks, and its translations are the other
-    language folders (translate.py leaves their titles alone)."""
-    if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
+    language folders (translate.py leaves their titles alone). A File or an
+    Image is one as a page is (translated_type)."""
+    if not translated_type(obj):
         return False
     language = ILanguage(obj).get_language()
     if ILanguageRootFolder.providedBy(obj):
@@ -134,11 +165,11 @@ _RESOLVEUID = re.compile(r"resolveuid/([0-9a-f]{32})")
 
 class _Links:
     """Switches a translation's links to the pages' translations into its
-    language (#688): a link to a page in the default language goes to that
-    page's translation, the one it has, or the one machine translation will
+    language: a link to a page, file or image in the default language goes
+    to its translation, the one it has, or the one machine translation will
     make (its uid is known before it exists, uids.py). A link to anything
-    else (a file with no translation, an item outside the language folders,
-    a page translated by people and not yet) is kept."""
+    else (an item outside the language folders, one translated by people and
+    not yet) is kept."""
 
     def __init__(self, language: str):
         self.language = language
@@ -201,13 +232,14 @@ def _field_html(name: str, value: str) -> str:
 
 
 def _page_texts(obj) -> dict[str, str]:
-    """The page's own fields to translate, as HTML, by key. None for a
-    language folder: its title is its language's name."""
+    """The page's own fields of words to translate (fields.text_fields: its
+    title, description and every other text field of its schema), as HTML,
+    by key. None for a language folder: its title is its language's name."""
     if obj is None or ILanguageRootFolder.providedBy(obj):
         return {}
     return {
         f"{PAGE_KEY}{name}": html
-        for name in PAGE_FIELDS
+        for name in text_fields(obj)
         if (html := _field_html(name, getattr(obj, name, "") or ""))
     }
 
@@ -273,7 +305,7 @@ def made_by_hand(obj) -> bool:
     if ILanguageRootFolder.providedBy(obj):
         return False
     record = _record(obj)
-    if ID in record or any(name in record for name in PAGE_FIELDS):
+    if ID in record or any(name in record for name in text_fields(obj)):
         return False
     return not any(
         isinstance(block, dict) and block.get("@canonical")
@@ -352,7 +384,7 @@ def plan(source, language: str, *, again: bool = False) -> Plan:
             continue
         planned.texts.append((key, html))
         planned.fingerprints[key] = fingerprint
-    for block_id, block in _all_blocks(source.blocks or {}):
+    for block_id, block in _all_blocks(getattr(source, "blocks", None) or {}):
         html = _source_html(block)
         if not html:
             continue
@@ -529,7 +561,7 @@ def _fingerprints(source) -> dict[str, str]:
     }
     current.update({
         block_id: block_html.fingerprint(html)
-        for block_id, block in _all_blocks(source.blocks or {})
+        for block_id, block in _all_blocks(getattr(source, "blocks", None) or {})
         if (html := _source_html(block))
     })
     return current
@@ -639,9 +671,11 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
             "(behavior collective.blockpagetranslator.machine_translation)"
         )
     translation = _place(source, translation, language)
-    translation.blocks, translation.blocks_layout = built(
-        source, translation, language, accepted, current
-    )
+    if IBlocks.providedBy(source):
+        translation.blocks, translation.blocks_layout = built(
+            source, translation, language, accepted, current
+        )
+    _share_file(source, translation)
     record = _record(translation)
     first_title = "title" not in record and f"{PAGE_KEY}title" in accepted
     for key, translated in accepted.items():
@@ -676,19 +710,61 @@ def mark_current(source, language: str) -> bool:
         return False
     if translation.modified() > source.modified():
         return False
+    shared = _share_file(source, translation)
     translation.notifyModified()
-    translation.reindexObject(idxs=["modified"])
+    translation.reindexObject(**({} if shared else {"idxs": ["modified"]}))
+    return True
+
+
+def _file_fingerprint(value) -> str:
+    """Which stored file `value` is, without reading it (a PDF can be large,
+    in remote storage, and the sweep looks at every one in every language):
+    its name, its type, and the time its bytes were set, to the millisecond,
+    which plone.namedfile stamps on each upload (`_modified`)."""
+    return f"{value.filename}|{value.contentType}|{value._modified}"
+
+
+def _share_file(source, translation) -> bool:
+    """`translation`'s file is `source`'s, the same stored file, for an item
+    whose primary field holds one (a File's `file`, an Image's `image`): set
+    each time machine translation writes it or dates it current. One a person
+    put there (not the file machine translation last set) is theirs, and left
+    alone. Not plone.app.multilingual's language independent fields, which
+    are kept the same from any translation to every other: a file put on a
+    translation would replace its source's. Whether the file changed."""
+    info = IPrimaryFieldInfo(source, None)
+    if info is None or not INamedField.providedBy(info.field):
+        return False
+    name, value = info.fieldname, info.value
+    current = getattr(translation, name, None)
+    record = _record(translation)
+    if current is not None and current is not value:
+        written = record.get(name)
+        if written is None or written["written"] != _file_fingerprint(current):
+            return False
+    if value is not None:
+        fingerprint = _file_fingerprint(value)
+        record[name] = {"source": fingerprint, "written": fingerprint}
+    else:
+        record.pop(name, None)
+    setattr(translation, FIELD, record)
+    if current is value:
+        return False
+    setattr(translation, name, value)
     return True
 
 
 def _name(source, translation, language: str):
     """`translation`, named from its title just translated, if its language's
     translations are (settings.translated_ids) and it still has the id it was
-    made with. A name another item has takes a free one."""
+    made with. A name another item has takes a free one. A file or an image
+    keeps its id (ids.named_by_its_file): it is its file's name, report.pdf,
+    and one named from its translated title would lose its extension."""
     record = _record(translation)
     if (
         language not in translated_ids()
         or keeps_ids(source)
+        or named_by_its_file(source)
         or record.get(ID) != translation.getId()
     ):
         return translation

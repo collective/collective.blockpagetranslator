@@ -21,6 +21,9 @@ import transaction
 
 BEHAVIOR = "collective.blockpagetranslator.machine_translation"
 BLOCKS = "volto.blocks"
+# Types with no blocks that machine translation translates: their title and
+# description, their file shared (translate._share_file).
+FILE_TYPES = ("File", "Image")
 
 
 def add_record_behavior(context) -> None:
@@ -29,7 +32,8 @@ def add_record_behavior(context) -> None:
     refuses to write into one without it."""
     for fti in api.portal.get_tool("portal_types").listTypeInfo():
         behaviors = list(getattr(fti, "behaviors", ()) or ())
-        if BLOCKS in behaviors and BEHAVIOR not in behaviors:
+        wanted = BLOCKS in behaviors or fti.getId() in FILE_TYPES
+        if wanted and BEHAVIOR not in behaviors:
             # As the types control panel changes it, so the type's schema
             # is read again.
             fti.manage_changeProperties(behaviors=(*behaviors, BEHAVIOR))
@@ -125,3 +129,13 @@ def copy_language_independent_fields(
                 abort()
                 if attempt == ATTEMPTS:
                     raise
+
+
+def translate_files(context) -> None:
+    """The 1005 → 1006 upgrade: File and Image get the record behavior, so
+    they are translated (add_record_behavior), and each existing one is
+    indexed again as providing it, which is how the sweep finds them."""
+    add_record_behavior(context)
+    catalog = api.portal.get_tool("portal_catalog")
+    for brain in catalog.unrestrictedSearchResults(portal_type=list(FILE_TYPES)):
+        brain._unrestrictedGetObject().reindexObject(idxs=["object_provides"])

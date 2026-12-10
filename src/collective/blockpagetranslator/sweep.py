@@ -33,8 +33,6 @@ from contextlib import contextmanager
 from contextlib import suppress
 from persistent.mapping import PersistentMapping
 from plone import api
-from plone.app.multilingual.interfaces import ITranslatable
-from plone.restapi.behaviors import IBlocks
 from plone.uuid.interfaces import IUUID
 from ZODB.POSException import ConflictError
 from zope.annotation.interfaces import IAnnotations
@@ -224,16 +222,10 @@ LANGUAGE_ROOT = "LRF"
 
 
 def _sources(site, default: str):
-    """The catalog's source pages (translate.is_source): pages with blocks
-    that can be translated, in the default language's folder, it included."""
-    return site.portal_catalog.unrestrictedSearchResults(
-        path="/".join(site[default].getPhysicalPath()),
-        Language=default,
-        object_provides={
-            "query": [IBlocks.__identifier__, ITranslatable.__identifier__],
-            "operator": "and",
-        },
-    )
+    """The catalog's source items (translate.is_source): pages with blocks
+    and files and images that can be translated, in the default language's
+    folder, it included."""
+    return translate.sources(site, default)
 
 
 def _translations(site, groups: list[str], languages: list[str]) -> dict:

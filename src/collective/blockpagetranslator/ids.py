@@ -22,6 +22,8 @@ from plone import api
 from plone.app.multilingual.interfaces import ILanguageRootFolder
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.base.interfaces import IPloneSiteRoot
+from plone.namedfile.interfaces import INamedField
+from plone.rfc822.interfaces import IPrimaryFieldInfo
 
 
 def keeps_ids(obj) -> bool:
@@ -33,6 +35,13 @@ def keeps_ids(obj) -> bool:
         if (getattr(aq_base(item), FIELD, None) or {}).get(KEEP_IDS):
             return True
     return False
+
+
+def named_by_its_file(obj) -> bool:
+    """Whether `obj`'s primary field holds a file (a File's `file`, an
+    Image's `image`), so its id is that file's name."""
+    info = IPrimaryFieldInfo(obj, None)
+    return info is not None and INamedField.providedBy(info.field)
 
 
 def _path(obj) -> str:
