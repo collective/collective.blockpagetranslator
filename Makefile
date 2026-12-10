@@ -1,12 +1,12 @@
 # A local Zope cluster to run machine translation end to end before a site
-# does: two web servers on one database (ZEO), each with the sweep's timer,
+# does: two web servers on one database (ZEO), each running the sweep's chain,
 # saves side by side on both.
 #
 #   make dev-instance   # once: two instances, in var/cluster
 #   make dev-run        # ZEO, a fresh site (English and French, 30 pages,
 #                       # the stub), and the two web servers, in the background
 #   make dev-check      # what dev/check.py checks
-#   make dev-import     # an import beside the timers (dev/check_import.py)
+#   make dev-import     # an import, then a chain (dev/check_import.py)
 #   make dev-storm MODE=on|off  # by hand, on a fresh dev-run: 20 saves at
 #                       # once, counts failed saves (a measurement)
 #   make dev-stop       # stops what dev-run started
@@ -21,7 +21,9 @@ DEV := $(CURDIR)/var/cluster
 VENV := $(CURDIR)/.venv
 ZEOPORT := 18100
 PORTS := 18081 18082
-SWEEP_SECONDS := 5
+# The sweep's chain (chain.py): each server sends its batches to the first.
+CHAIN_URL := http://localhost:18081
+CHAIN_SECRET := dev-chain-secret
 
 .PHONY: dev-instance dev-run dev-check dev-import dev-storm dev-stop
 
@@ -41,7 +43,7 @@ dev-run:
 	sleep 3
 	$(VENV)/bin/zconsole run $(DEV)/18081/instance/etc/zope.conf dev/seed.py
 	for port in $(PORTS); do \
-		BLOCKPAGETRANSLATOR_SWEEP_SECONDS=$(SWEEP_SECONDS) \
+		BLOCKPAGETRANSLATOR_CHAIN_URL=$(CHAIN_URL) BLOCKPAGETRANSLATOR_CHAIN_SECRET=$(CHAIN_SECRET) \
 			$(VENV)/bin/runwsgi -v $(DEV)/$$port/instance/etc/zope.ini > $(DEV)/$$port.log 2>&1 & echo $$! > $(DEV)/$$port.pid ; \
 	done
 	for port in $(PORTS); do \
@@ -57,6 +59,8 @@ dev-check:
 MODE := off
 dev-import:
 	$(VENV)/bin/zconsole run $(DEV)/18081/instance/etc/zope.conf dev/import.py translator=$(MODE) | tee $(DEV)/import.out
+	BLOCKPAGETRANSLATOR_CHAIN_URL=$(CHAIN_URL) BLOCKPAGETRANSLATOR_CHAIN_SECRET=$(CHAIN_SECRET) \
+		$(VENV)/bin/python -m collective.blockpagetranslator.chain Plone
 	$(VENV)/bin/python dev/check_import.py $(DEV) "$$(grep IMPORTED $(DEV)/import.out)" $(PORTS)
 
 dev-storm:

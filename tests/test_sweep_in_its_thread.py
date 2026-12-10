@@ -1,5 +1,5 @@
-"""The sweep as the web server's timer runs it: in a thread of its own, with
-no site set (timer.py). Everything it reads of the site's settings it reads
+"""The sweep as a batch's request runs it: in a thread of its own, with
+no site set (chain.py). Everything it reads of the site's settings it reads
 in the site (page_translation.in_site); outside it there is no registry.
 
 A source saved with nothing new to translate (an import that dates what it
@@ -54,7 +54,7 @@ def site(multilingual_functional, monkeypatch):
 
 
 def in_its_thread(work):
-    """`work()` in a thread of its own, as the timer runs the sweep."""
+    """`work()` in a thread of its own, as a batch's request runs the sweep."""
     result = {}
     running = threading.Thread(target=lambda: result.update(value=work()))
     running.start()

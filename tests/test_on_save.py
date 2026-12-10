@@ -5,7 +5,9 @@ transaction of their own. A translator that fails or is slow never fails the
 save: what isn't done in time is left stale, for the sweep (test_sweep.py).
 """
 
+from collective.blockpagetranslator import chain
 from collective.blockpagetranslator import on_save
+from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translators
 from plone import api
 from plone.uuid.interfaces import IUUID
@@ -51,11 +53,20 @@ class Recorder:
 
 
 @pytest.fixture
-def site(multilingual_functional, monkeypatch):
-    from collective.blockpagetranslator import timer
+def chains(monkeypatch) -> list[tuple[str, float]]:
+    """The chains saves start (chain.start), as (site path, delay)."""
+    started = []
+    monkeypatch.setattr(
+        chain, "start", lambda site_path, delay=0.0: started.append((site_path, delay))
+    )
+    return started
 
-    # A web server: where the sweep's timer is set, saves are translated.
-    monkeypatch.setenv(timer.SETTING, "60")
+
+@pytest.fixture
+def site(multilingual_functional, monkeypatch, chains):
+    # A web server: where the sweep's chain is set, saves are translated.
+    monkeypatch.setenv(chain.URL, "http://localhost:8080")
+    monkeypatch.setenv(chain.SECRET, "chain-secret")
     portal = multilingual_functional["portal"]
     setRoles(portal, TEST_USER_ID, ["Manager"])
     alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
@@ -88,12 +99,13 @@ def translation(portal, language):
     )
 
 
-def test_a_save_is_translated_once_it_commits(site, monkeypatch):
+def test_a_save_is_translated_once_it_commits(site, monkeypatch, chains):
     use(monkeypatch, Recorder())
     save_english(site)
     fr = translation(site, "fr")
     assert translated.block(fr, "a")["title"] == "[fr] First"
     assert fr.title == "[fr] Report"
+    assert chains == []  # nothing left for the sweep
 
 
 def test_all_of_a_page_s_blocks_go_in_one_call_per_language(site, monkeypatch):
@@ -119,12 +131,14 @@ def test_every_language_is_translated_at_once(site, monkeypatch):
     assert translated.block(translation(site, "de"), "a")["title"] == "[de] First"
 
 
-def test_a_failing_translator_never_fails_the_save(site, monkeypatch):
+def test_a_failing_translator_never_fails_the_save(site, monkeypatch, chains):
     use(monkeypatch, Recorder(fail=True))
     save_english(site)
     transaction.begin()
     assert site["en"]["report"].blocks["a"]["title"] == "First"  # the save committed
     assert translation(site, "fr") is None  # stale, for the sweep
+    # ... which a chain takes once the page is old enough for a batch.
+    assert chains == [("/" + site.getId(), sweep.GRACE_SECONDS)]
 
 
 def deadlines(monkeypatch) -> list[float]:
@@ -142,7 +156,7 @@ def deadlines(monkeypatch) -> list[float]:
     return given
 
 
-def test_what_isn_t_done_in_time_is_left_for_the_sweep(site, monkeypatch):
+def test_what_isn_t_done_in_time_is_left_for_the_sweep(site, monkeypatch, chains):
     monkeypatch.setattr(on_save, "TIME_LIMIT", 0.2)
     use(monkeypatch, Recorder(delay=2.0))
     given = deadlines(monkeypatch)
@@ -150,6 +164,7 @@ def test_what_isn_t_done_in_time_is_left_for_the_sweep(site, monkeypatch):
     # The save didn't wait for the translator's 2 seconds.
     assert time.monotonic() - given[0] < 1.0
     assert translation(site, "fr") is None
+    assert chains == [("/" + site.getId(), sweep.GRACE_SECONDS)]
 
 
 def test_saving_a_translation_translates_nothing(site, monkeypatch):

@@ -192,12 +192,15 @@ Translation happens in the web servers, with no background queue:
   transaction of their own. The request waits at most a few seconds; a
   translator that fails or is slow never fails the save, and what isn't done
   is left stale for the sweep.
-- **The sweep.** A timer in each web server translates stale pages, one at a
-  time, every `BLOCKPAGETRANSLATOR_SWEEP_SECONDS`; a page has up to a minute
-  of its own, however much of the batch is left. A claim on the site keeps
-  it to one web server at a time; a page changed in the last 30 seconds is
-  left to its save. `translate-all <zope.conf> <site path>` runs the same
-  sweep from a shell, to fill a new language.
+- **The sweep.** What a save didn't finish, what an import changed, and a new
+  language: translated in batches, each batch a request to the site's
+  `@@blockpagetranslator-batch` view, which responds once its batch is done
+  and then, while pages are stale, sends the next batch's request to the
+  site's address. A batch translates stale pages one at a time for about ten
+  seconds; a page has up to a minute of its own. A claim on the site keeps it
+  to one batch at a time; a page changed in the last 30 seconds is left to its
+  save. `translate-all <zope.conf> <site path>` runs the same sweep from a
+  shell, to fill a new language.
 - **Named pages.** `translate-pages <zope.conf> <site path> <page path>...
   --translator google [--language fr] [--max-characters 100000]
   [--dry-run]` translates
@@ -208,18 +211,39 @@ Translation happens in the web servers, with no background queue:
   and an estimate of its cost, and holds the sweep's claim while it runs.
   `--dry-run` only counts, page by page: no key needed, nothing sent.
 
-Set `BLOCKPAGETRANSLATOR_SWEEP_SECONDS` on the web server's start command
-only, never in the app's environment: the release, an import and every
-zconsole script start Zope too. In a process without it, nothing is
-translated on save either: a script's saves are left to the web servers'
-timers.
+### The sweep's chain of requests
 
-### Keeping the web server up while it translates
+On a host that suspends web servers its proxy sees no requests for, work in
+a background thread is invisible, and with several servers the host may stop
+any one whose load is low. So each batch is a request: the server doing a
+batch always has one open, and the chain goes on from whichever server did the
+last batch, whatever happens to the one that sent it.
 
-A host that stops an idle web server (no requests for a while) can stop it in
-the middle of a sweep: the sweep is a thread in the server, not a request.
-While a batch runs, or a script holds the site, the server can request a URL
-of your choosing every so often, which the host counts as traffic:
+A batch's response sends a space every ten seconds while the batch runs (a
+proxy closes a request that sends nothing for a while), then the batch's
+outcome as JSON. The next batch gets the next 50 of the stale pages the last
+scan found, so it needn't scan; once they are done, the next batch scans again.
+
+- `BLOCKPAGETRANSLATOR_CHAIN_URL`: the site's address through the proxy,
+  without the site's path (`http://app.internal`). Unset: no chain, and
+  nothing is translated on save either.
+- `BLOCKPAGETRANSLATOR_CHAIN_SECRET`: what a batch's request must carry, so
+  nothing else can start batches. Required with the URL.
+
+Set them in the web server's environment only, never for a script: the
+release, an import and every zconsole script start Zope too. A chain starts
+when a web server starts (for every site), when a save's translation isn't
+done in its time, and from a shell once a script (an import) has changed the
+site: `python -m collective.blockpagetranslator.chain <site path>`, with the
+same settings in its environment. A chain ends when no page is stale, or when
+a batch makes no progress (what is left is logged). If a batch dies (a
+restart), its claim expires, and the next start goes on.
+
+### Keeping the web server up while a script holds the site
+
+A script that holds the site's claim (`translate-pages`, an import) runs
+outside any request. While it does, the server can request a URL of your
+choosing every so often, which the host counts as traffic:
 
 - `BLOCKPAGETRANSLATOR_KEEPALIVE_URL`: the URL to request (http or https).
   Unset: nothing is requested.
@@ -229,9 +253,10 @@ of your choosing every so often, which the host counts as traffic:
 - `BLOCKPAGETRANSLATOR_KEEPALIVE_SECONDS`: how often, 60 by default.
 
 The URL must go through whatever counts the traffic: a request a server sends
-to itself directly is not seen by a load balancer in front of it. A setting
-that can't be used fails when the claim is taken; a request that fails is
-logged as an error, and the work goes on.
+to itself directly is not seen by a load balancer in front of it. A host that
+stops any server with low load, whatever its traffic, can still stop it. A
+setting that can't be used fails when the claim is taken; a request that
+fails is logged as an error, and the work goes on.
 
 Writes happen one at a time on purpose: every page's write touches the
 catalog's shared indexes, so writers side by side conflict. A write that meets
@@ -241,7 +266,7 @@ a conflict runs again after a short random wait.
 
 `make dev-instance`, `make dev-run`, `make dev-check`, `make dev-stop`: two
 web servers on one database (ZEO) with an English and French site, checked
-end to end (the timers, saves on both servers at once, sweeps never side by
+end to end (the chain, saves on both servers at once, batches never side by
 side). See `dev/check.py`.
 
 ## Machine and manual translations

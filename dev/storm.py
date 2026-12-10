@@ -1,5 +1,5 @@
 """A stress measurement, by hand (`make dev-storm`), not a check: once the
-timers have translated a fresh site, 20 pages saved at once on both servers,
+chain has translated a fresh site, 20 pages saved at once on both servers,
 with machine translation on or off. Prints how many editors' saves failed,
 to compare the two.
 
@@ -46,7 +46,7 @@ def has_french(n):
 deadline = time.monotonic() + WAIT
 while not all(has_french(n) for n in range(PAGES)):
     if time.monotonic() > deadline:
-        raise SystemExit(f"the timers had not translated the site after {WAIT}s")
+        raise SystemExit(f"the chain had not translated the site after {WAIT}s")
     time.sleep(2)
 if MODE == "off":
     call(PORTS[0], "PATCH", "/++api++/@registry", {"collective.blockpagetranslator.translator": ""})
