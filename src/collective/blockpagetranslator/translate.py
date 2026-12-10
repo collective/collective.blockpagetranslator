@@ -70,6 +70,7 @@ from collective.blockpagetranslator.fields import COPIED
 from collective.blockpagetranslator.fields import text_fields
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.ids import named_by_its_file
+from collective.blockpagetranslator.moving import move
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translated_ids
 from collective.blockpagetranslator.uids import translation_uid
@@ -98,6 +99,7 @@ from plone.restapi.behaviors import IBlocks
 from plone.rfc822.interfaces import IPrimaryFieldInfo
 from plone.uuid.interfaces import IUUID
 from zope.component import getUtility
+from zope.container.interfaces import INameChooser
 from zope.event import notify
 
 import re
@@ -684,9 +686,7 @@ def _place(source, translation, language: str):
             f"{'/'.join(parent.getPhysicalPath())}/{new_id} is taken: it is "
             f"where {'/'.join(source.getPhysicalPath())}'s translation goes"
         )
-    if here.getPhysicalPath() == parent.getPhysicalPath():
-        return api.content.rename(translation, new_id=new_id)
-    return api.content.move(translation, parent, id=new_id)
+    return move(translation, parent, new_id)
 
 
 def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
@@ -837,7 +837,10 @@ def _name(source, translation, language: str):
     new_id = getUtility(IURLNormalizer).normalize(translation.title, locale=language)
     if new_id == translation.getId():
         return translation
-    translation = api.content.rename(translation, new_id=new_id, safe_id=True)
+    # A free name, as api.content.rename's safe_id chooses one.
+    container = aq_parent(aq_inner(translation))
+    new_id = INameChooser(container).chooseName(new_id, translation)
+    translation = move(translation, container, new_id)
     record[ID] = translation.getId()
     setattr(translation, FIELD, record)
     return translation

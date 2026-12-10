@@ -16,6 +16,7 @@ from Acquisition import aq_inner
 from Acquisition import aq_parent
 from collective.blockpagetranslator.behaviors import FIELD
 from collective.blockpagetranslator.behaviors import KEEP_IDS
+from collective.blockpagetranslator.moving import move
 from collective.blockpagetranslator.settings import installed
 from collective.blockpagetranslator.uids import _new
 from plone import api
@@ -77,4 +78,4 @@ def keep_id_on_registration(event) -> None:
             f"{_path(container)}/{source.getId()} is taken: it is where "
             f"{_path(source)}'s translation goes"
         )
-    api.content.rename(target, new_id=source.getId())
+    move(target, container, source.getId())

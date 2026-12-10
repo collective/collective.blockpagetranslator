@@ -13,8 +13,11 @@ A link's address isn't words: it is copied, and a link to an item in the
 default language goes to that item's translation.
 """
 
+from Acquisition import aq_base
+from collective.blockpagetranslator import moving
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate
+from collective.blockpagetranslator.settings import TRANSLATED_IDS
 from collective.blockpagetranslator.setuphandlers import BEHAVIOR
 from collective.blockpagetranslator.setuphandlers import translate_every_type
 from collective.blockpagetranslator.uids import translation_uid
@@ -212,3 +215,36 @@ def test_the_upgrade_gives_a_translatable_type_the_record(portal, videos):
     assert BEHAVIOR in fti.behaviors
     translate.translate_item(videos, stub)
     assert fr(videos).title == "FR Videos"
+
+
+def test_a_folder_is_named_from_its_translated_title_where_types_would_refuse_it(
+    publications, videos
+):
+    """Renamed in a language folder that allows no Folder, as it was made
+    there (a rename checks what the folder allows, as an add does)."""
+    api.portal.set_registry_record(TRANSLATED_IDS, ["fr"])
+    translate.translate_item(videos, stub)
+    assert fr(videos).getId() == "fr-videos"
+    assert fr(videos).aq_parent == fr(publications)
+
+
+def test_a_folder_is_moved_where_types_would_refuse_it(portal, videos):
+    """A page allows no Folder; a translation still goes where its source's
+    translation belongs, and keeps its place among the folder's items."""
+    page = api.content.create(portal["en"], "Document", id="page", title="Page")
+    moved = moving.move(videos, page, "videos")
+    assert moved.aq_parent == page
+    assert aq_base(page["videos"]) is aq_base(moved)
+    assert "/plone/en/page/videos" in [
+        brain.getPath()
+        for brain in api.portal.get_tool("portal_catalog").unrestrictedSearchResults(
+            portal_type="Folder"
+        )
+    ]
+
+
+def test_a_rename_keeps_the_item_s_place_in_its_folder(publications, videos):
+    folder(publications, "last", "Last")
+    assert publications.getObjectPosition("videos") == 0
+    moving.move(videos, publications, "films")
+    assert publications.getObjectPosition("films") == 0
