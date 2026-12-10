@@ -78,7 +78,11 @@ def test_a_batch_translates_what_is_stale_and_says_what_is_left(site):
 
 def test_a_second_batch_has_nothing_to_do(site):
     sweep.batch(path(site), seconds=10)
-    assert sweep.batch(path(site), seconds=10) == {"translated": [], "remaining": []}
+    assert sweep.batch(path(site), seconds=10) == {
+        "translated": [],
+        "remaining": [],
+        "left": [],
+    }
 
 
 def test_a_batch_stops_at_its_time_and_the_sweep_goes_on(site, monkeypatch):
@@ -175,7 +179,11 @@ def test_a_page_just_saved_is_left_to_its_save(site, monkeypatch):
     monkeypatch.setattr(sweep, "GRACE_SECONDS", 60)
     # Not translated, and not counted as left: the sweep ends, and a later
     # round takes them if their save didn't.
-    assert sweep.batch(path(site), seconds=10) == {"translated": [], "remaining": []}
+    assert sweep.batch(path(site), seconds=10) == {
+        "translated": [],
+        "remaining": [],
+        "left": [],
+    }
     monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
     assert sweep.batch(path(site), seconds=10)["remaining"] == []
 
@@ -286,7 +294,7 @@ def test_a_full_run_with_one_failing_page_translates_the_rest_and_says_which(
 
 # The claim is kept for as long as its holder runs, however long that is: a
 # batch on a big site takes minutes, longer than an abandoned claim's
-# CLAIM_SECONDS, and another web server's timer would sweep beside it. A
+# CLAIM_SECONDS, and another web server's batch would sweep beside it. A
 # script that changes the site (an import) holds it too, so no sweep writes
 # beside its transaction; it waits for a sweep's batch to end, up to a time.
 

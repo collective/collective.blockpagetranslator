@@ -3,8 +3,8 @@
 A site without the package's profile has none: machine translation is off
 there. Google's key is plone.app.multilingual's own record ("Google
 Translation API Key" in its control panel), so a site has one place for it.
-The environment holds only what is the process's: the sweep's timer
-(timer.py) and Google's URL for tests (translators.py).
+The environment holds only what is the process's: the sweep's chain
+(chain.py) and Google's URL for tests (translators.py).
 """
 
 from collective.blockpagetranslator.translators import TRANSLATORS

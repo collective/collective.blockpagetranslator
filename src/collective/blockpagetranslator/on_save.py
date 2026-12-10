@@ -1,17 +1,20 @@
-"""Translation on save, in a web server (where the sweep's timer is set, see
-timer.py; a script's saves are left to the timers): once a save of a page in
+"""Translation on save, in a web server (where the sweep's chain is set, see
+chain.py; a script's saves are left to the chain): once a save of a page in
 the site's default language commits, the page is translated in the same
 request (page_translation), in a thread of its own that the request waits
 for, up to TIME_LIMIT seconds.
 
 The save has committed before anything is translated, so a translator that
 fails or is slow never fails it: what isn't done in time is left stale, and
-the sweep (sweep.py) does it.
+a chain is started for it (chain.py), once the page is old enough for a batch
+to take (sweep.GRACE_SECONDS).
 """
 
-from collective.blockpagetranslator import timer
+from collective.blockpagetranslator import chain
+from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator.translate import is_source
 from collective.blockpagetranslator.translate import translated_type
+from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import translator
 from plone.uuid.interfaces import IUUID
@@ -20,7 +23,6 @@ from zope.component.hooks import getSite
 from zope.container.interfaces import IContainerModifiedEvent
 
 import logging
-import os
 import threading
 import time
 import transaction
@@ -43,14 +45,15 @@ def translate_on_save(obj, event) -> None:
     # (the home page, /en, gets one for every page added to it).
     if IContainerModifiedEvent.providedBy(event):
         return
-    # Only in a web server, where the sweep's timer is set: a script (the
-    # release, an import) saves many pages in one go, and the timers
-    # translate them.
-    if not os.environ.get(timer.SETTING):
+    # Only in a web server, where the sweep's chain is set: a script (the
+    # release, an import) saves many pages in one go, and the chain
+    # translates them.
+    if not chain.configured():
         return
     if translator() is None or not is_source(obj):
         return
     site_path = "/".join(getSite().getPhysicalPath())
+    page_path = "/".join(obj.getPhysicalPath())
     uid = IUUID(obj)
     # Once per page per transaction: making a page and saving it in one go
     # fires both its added and its modified events.
@@ -78,8 +81,18 @@ def translate_on_save(obj, event) -> None:
         )
         worker.start()
         worker.join(timeout=TIME_LIMIT)
+        if worker.is_alive() or _still_stale(site_path, page_path):
+            chain.start(site_path, delay=sweep.GRACE_SECONDS)
 
     transaction.get().addAfterCommitHook(after_commit)
+
+
+def _still_stale(site_path: str, page_path: str) -> bool:
+    """Whether the page is stale in any machine language after its save's
+    translation: a language that failed, or wasn't done in time."""
+    return bool(
+        in_site(site_path, lambda site: sweep.why_stale(site, page_path), commit=False)
+    )
 
 
 def _translate(site_path: str, uid: str, deadline: float) -> None:
@@ -91,3 +104,4 @@ def _translate(site_path: str, uid: str, deadline: float) -> None:
         logger.warning(
             "translating %s after its save met conflicts; left for the sweep", uid
         )
+        return

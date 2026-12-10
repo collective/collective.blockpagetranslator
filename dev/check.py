@@ -1,11 +1,11 @@
 """Check the local harness's two running web servers (by `make dev-check`).
 
 Through HTTP, as visitors and editors would, and from the servers' logs:
-1. the sweep's timers, with no call from here, translate every English page;
+1. the sweep's chain, started by the servers, translates every English page;
 2. nothing is made outside /fr, and /stray (outside /en) isn't translated;
 3. three editors saving at once, on both servers, four pages each: every
    save succeeds, and every page ends up translated, on its save or by a
-   timer;
+   batch;
 4. no two sweep batches ever ran at the same time, on either server;
 5. no traceback in either server's log.
 
@@ -74,8 +74,8 @@ def wait_until(what, pages, expected):
 
 
 started = time.monotonic()
-wait_until("the timers translate every page", range(PAGES), lambda n: f"[fr] Card {n}")
-print(f"OK   the timers translated every page ({time.monotonic() - started:.0f}s)")
+wait_until("the chain translates every page", range(PAGES), lambda n: f"[fr] Card {n}")
+print(f"OK   the chain translated every page ({time.monotonic() - started:.0f}s)")
 
 everything = call(PORTS[0], "GET", "/++api++/@search?b_size=1000&Language=fr")["items"]
 outside = [i["@id"] for i in everything if "/fr/" not in i["@id"] and not i["@id"].endswith("/fr")]
@@ -115,7 +115,7 @@ if failed:
 edited = range(EDITORS * PAGES_EACH)
 on_save = [n for n in edited if card_title(french(n)) == f"[fr] Edited {n}"]
 wait_until(f"{EDITORS} editors saving at once", edited, lambda n: f"[fr] Edited {n}")
-print(f"OK   {EDITORS} editors saving at once, {len(edited)} saves: all saved; {len(on_save)} translated on their save, {len(edited) - len(on_save)} by a timer")
+print(f"OK   {EDITORS} editors saving at once, {len(edited)} saves: all saved; {len(on_save)} translated on their save, {len(edited) - len(on_save)} by a batch")
 
 logs = {port: (DEV / f"{port}.log").read_text() for port in PORTS}
 batches = sorted(
