@@ -13,7 +13,7 @@ sweep finds it up to date, until its source changes.
 Everything is checked before anything is sent: the translator (Google's key),
 the language, the pages, and the characters, against a cap. The site's sweep
 claim is held for the whole run (`sweep.held`: renewed, and the web server
-kept up if the site asks), so its timers don't write over the result. A dry
+kept up if the site asks), so its sweep doesn't write over the result. A dry
 run only counts: it needs no key, takes no claim, and sends and writes
 nothing.
 """

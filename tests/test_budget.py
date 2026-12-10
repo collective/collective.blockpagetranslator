@@ -7,7 +7,7 @@ the log says why. Empty: no cap.
 
 from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import sweep
-from collective.blockpagetranslator import timer
+from collective.blockpagetranslator import chain
 from collective.blockpagetranslator import translate_pages
 from collective.blockpagetranslator import translators
 from plone import api
@@ -155,7 +155,9 @@ def test_the_stub_costs_nothing(site, recording):
 
 
 def test_a_save_stops_at_the_cap(site, recording, monkeypatch, caplog):
-    monkeypatch.setenv(timer.SETTING, "60")
+    monkeypatch.setenv(chain.URL, "http://localhost:8080")
+    monkeypatch.setenv(chain.SECRET, "chain-secret")
+    monkeypatch.setattr(chain, "start", lambda site_path, delay=0.0: None)
     cap(site, 1)
     page = site["en"]["page-0"]
     page.blocks = {"a": card("Saved")}

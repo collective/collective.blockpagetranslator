@@ -6,8 +6,8 @@ about BATCH_SECONDS, each page in short transactions of its own
 (page_translation). The batch's time only decides whether to start another
 page: a page has PAGE_SECONDS of its own (a long page into several languages,
 its requests split and retried, can take longer than a batch). One batch at a time
-per site: a claim on the site, in the database, so the web servers' timers
-(timer.py) never translate side by side. Its holder renews it, from a thread
+per site: a claim on the site, in the database, so the web servers' batches
+(chain.py) never translate side by side. Its holder renews it, from a thread
 of its own, for as long as it runs, however long that is; a claim not renewed
 for CLAIM_SECONDS was abandoned (a crash, a restart) and is taken over. A
 script that changes the site (an import) holds it too (`held`), so no sweep
@@ -411,28 +411,66 @@ def stale_pages(site) -> list[tuple[str, str]]:
     return [(path, uid) for _, path, uid in found]
 
 
-def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
-    """One batch: `{"translated": [paths], "remaining": [paths]}`, with
-    `"conflicted": [paths]` when pages' writes met editors' saves (left for a
-    later round), `"deleted"` and `"kept"` when translations of sources that
-    are gone were found (follow.remove_orphans), or `{"busy": True}` when
-    another process holds the site's claim. Run in a thread with no
-    transaction of its own (page_translation)."""
+def still_stale(site, uid: str) -> bool:
+    """Whether the source page `uid` (on a list made earlier) is still stale
+    in a machine language: not gone, not changed in the last GRACE_SECONDS
+    (its save is translating it), and not translated since."""
+    found = site.portal_catalog.unrestrictedSearchResults(UID=uid)
+    if not found:
+        return False
+    [brain] = found
+    if time.time() - brain.modified.timeTime() < GRACE_SECONDS:
+        return False
+    return bool(stale_languages(site, brain._unrestrictedGetObject()))
+
+
+def batch(
+    site_path: str,
+    seconds: float = BATCH_SECONDS,
+    pages: list[tuple[str, str]] | None = None,
+    rescan: bool = True,
+) -> dict:
+    """One batch: `{"translated": [paths], "remaining": [paths], "left":
+    [(path, uid)]}`, with `"conflicted": [paths]` when pages' writes met
+    editors' saves (left for a later round), `"deleted"` and `"kept"` when
+    translations of sources that are gone were found (follow.remove_orphans),
+    or `{"busy": True}` when another process holds the site's claim. Run in a
+    thread with no transaction of its own (page_translation).
+
+    Without `pages` it scans for the stale pages (stale_pages), and when done
+    shows the languages that are ready; with them (path, uid), a list a scan
+    made earlier, it takes them in order, each only if it is still stale
+    (still_stale). `left` is what the batch didn't reach. `remaining` is a
+    scan made again after the batch, with `rescan`; otherwise, `left`'s
+    paths."""
     lease = Lease(site_path)
     if not lease.acquire():
         return {"busy": True}
     started = time.time()
     logger.info("sweep batch on %s: started at %.3f", site_path, started)
     try:
-        orphans = in_site(site_path, follow.remove_orphans, commit=True)
+        scanned = pages is None
+        orphans = (
+            in_site(site_path, follow.remove_orphans, commit=True) if scanned else {}
+        )
         # Finding them reads every source page, which can take longer than
         # a batch: its time is for translating, and starts after.
-        stale = in_site(site_path, stale_pages, commit=False)
+        stale = (
+            in_site(site_path, stale_pages, commit=False)
+            if scanned
+            else [tuple(page) for page in pages]
+        )
         deadline = time.monotonic() + seconds
         translated, conflicted = [], []
+        reached = 0
         for path, uid in stale:
             if time.monotonic() >= deadline:
                 break
+            reached += 1
+            if not scanned and not in_site(
+                site_path, lambda site, uid=uid: still_stale(site, uid), commit=False
+            ):
+                continue
             try:
                 done = translate_page(
                     site_path,
@@ -445,10 +483,15 @@ def batch(site_path: str, seconds: float = BATCH_SECONDS) -> dict:
                 continue
             if done:
                 translated.append(path)
-        remaining = [path for path, _ in in_site(site_path, stale_pages, commit=False)]
+        left = stale[reached:]
+        remaining = (
+            [path for path, _ in in_site(site_path, stale_pages, commit=False)]
+            if rescan
+            else [path for path, _ in left]
+        )
         # A language being translated is shown once every page is in it.
-        shown = in_site(site_path, languages.show_ready, commit=True)
-        outcome = {"translated": translated, "remaining": remaining}
+        shown = in_site(site_path, languages.show_ready, commit=True) if scanned else []
+        outcome = {"translated": translated, "remaining": remaining, "left": left}
         if shown:
             outcome["shown"] = shown
         if conflicted:

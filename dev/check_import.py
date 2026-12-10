@@ -3,9 +3,9 @@
 
 1. The import's own process translated nothing: right after it committed,
    the French pages still have their old text (the pages it changed are in
-   their grace period, so the timers leave them for now too).
+   their grace period, so a batch leaves them for now too).
 2. While the import ran, the web servers wrote no translation.
-3. Then the timers translate every page it changed.
+3. Then the chain started after it translates every page it changed.
 4. No traceback in either server's log.
 
 Usage: check_import.py <var/cluster> <IMPORTED line> <port> <port>.
@@ -51,7 +51,7 @@ def fail(what):
 
 early = [n for n in range(PAGES) if card(n) == f"[fr] Imported {n}"]
 if early:
-    fail(f"translated straight after the import, by the import or a timer in its grace: {early}")
+    fail(f"translated straight after the import, by the import or a batch in its grace: {early}")
 print("OK   the import translated nothing itself")
 
 during = []
@@ -73,7 +73,7 @@ while time.monotonic() < deadline:
     time.sleep(3)
 else:
     fail(f"not translated {WAIT}s after the import: {missing}")
-print(f"OK   the timers translated every imported page ({time.time() - ended:.0f}s after it committed)")
+print(f"OK   the chain translated every imported page ({time.time() - ended:.0f}s after it committed)")
 
 for port in PORTS:
     if "Traceback" in (DEV / f"{port}.log").read_text():

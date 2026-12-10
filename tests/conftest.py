@@ -7,6 +7,7 @@ from plone.app.testing import applyProfile
 from plone.app.testing import IntegrationTesting
 from plone.app.testing import PloneSandboxLayer
 from plone.app.testing import FunctionalTesting
+from plone.testing.zope import WSGI_SERVER_FIXTURE
 from pytest_plone import fixtures_factory
 from zope.configuration import xmlconfig
 
@@ -80,10 +81,18 @@ MULTILINGUAL_FUNCTIONAL = FunctionalTesting(
     bases=(MULTILINGUAL,), name="BlockPageTranslator:MultilingualFunctional"
 )
 
+# The site over HTTP, on a server the tests run (the sweep's chain of
+# requests, chain.py).
+MULTILINGUAL_SERVER = FunctionalTesting(
+    bases=(MULTILINGUAL, WSGI_SERVER_FIXTURE),
+    name="BlockPageTranslator:MultilingualServer",
+)
+
 globals().update(
     fixtures_factory((
         (INTEGRATION_TESTING, "integration"),
         (MULTILINGUAL_TESTING, "multilingual"),
         (MULTILINGUAL_FUNCTIONAL, "multilingual_functional"),
+        (MULTILINGUAL_SERVER, "multilingual_server"),
     ))
 )

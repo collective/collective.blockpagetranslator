@@ -1,5 +1,6 @@
 <configure
     xmlns="http://namespaces.zope.org/zope"
+    xmlns:browser="http://namespaces.zope.org/browser"
     xmlns:genericsetup="http://namespaces.zope.org/genericsetup"
     xmlns:plone="http://namespaces.plone.org/plone"
     >
@@ -38,10 +39,18 @@
       handler=".related.on_registration"
       />
 
-  <!-- The sweep's timer, in the web server only (timer.py). -->
+  <!-- The sweep, as a chain of requests (chain.py): started for every site
+       when the web server starts (only where its settings are), each batch a
+       request to the site's batch view, which checks the chain's secret. -->
   <subscriber
       for="zope.processlifetime.IProcessStarting"
-      handler=".timer.start"
+      handler=".chain.on_server_start"
+      />
+  <browser:page
+      name="blockpagetranslator-batch"
+      for="plone.base.interfaces.siteroot.IPloneSiteRoot"
+      class=".chain.BatchView"
+      permission="zope2.Public"
       />
 
   <genericsetup:registerProfile

@@ -4,8 +4,8 @@
 In one long transaction it edits every page under /en, then turns machine
 translation on, as a site's profile re-run does, and commits. Run with
 machine translation off beforehand (`translator=off`, the safe order: the
-web servers' timers have nothing to do while it runs) or left on
-(`translator=on`: the timers may translate pages the import is changing).
+web servers' batches have nothing to do while it runs) or left on
+(`translator=on`: a batch may translate pages the import is changing).
 
 Prints what it did and when it committed, for dev/check_import.py.
 """
@@ -46,7 +46,7 @@ for n in range(PAGES):
     page.blocks = blocks
     notify(ObjectModifiedEvent(page))
     page.reindexObject()
-# A long import: the timers keep running meanwhile.
+# A long import: batches may run meanwhile.
 time.sleep(15)
 api.portal.set_registry_record(TRANSLATOR, "stub")
 transaction.commit()
