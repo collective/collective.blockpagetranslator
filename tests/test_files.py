@@ -19,6 +19,7 @@ changed, as it finds a page.
 
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate
+from collective.blockpagetranslator.settings import TRANSLATED_IDS
 from collective.blockpagetranslator.setuphandlers import BEHAVIOR
 from collective.blockpagetranslator.setuphandlers import translate_files
 from plone import api
@@ -31,6 +32,7 @@ from plone.namedfile.file import NamedBlobImage
 from zope.interface import alsoProvides
 
 import pytest
+import sys
 
 
 GIF = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"
@@ -101,6 +103,25 @@ def test_a_file_s_translation_is_in_its_folder_s_translation_at_its_id(report, f
     assert fr(report).Language() == "fr"
 
 
+def test_a_file_keeps_its_id_where_translations_are_named_from_their_titles(
+    report, folder
+):
+    """Its id is its file's name (report.pdf): a translation named from its
+    translated title would lose the extension visitors download it by."""
+    api.portal.set_registry_record(TRANSLATED_IDS, ["fr"])
+    translate.translate_item(report, stub)
+    assert fr(report).getId() == "report.pdf"
+    assert fr(report).title == "FR Annual report"
+
+
+def test_an_image_keeps_its_id_where_translations_are_named_from_their_titles(
+    photo,
+):
+    api.portal.set_registry_record(TRANSLATED_IDS, ["fr"])
+    translate.translate_item(photo, stub)
+    assert fr(photo).getId() == "photo.gif"
+
+
 def test_a_file_s_title_and_description_are_translated(report):
     translate.translate_item(report, stub)
     assert fr(report).title == "FR Annual report"
@@ -146,6 +167,48 @@ def test_a_file_a_person_put_on_a_translation_is_left_alone(report):
     translate.translate_item(report, stub)
     assert fr(report).file is theirs
     assert report.file.filename == "report-2.pdf"
+
+
+@pytest.fixture
+def unread(monkeypatch):
+    """Machine translation never reads a stored file's bytes: a PDF can be
+    large, and kept in remote storage, and the sweep looks at every file in
+    every language. (Indexing a file's text for search reads it, as for any
+    file a site holds; that's the catalog's, not this package's.)"""
+    real = NamedBlobFile._getData
+
+    def refuse(self):
+        caller = sys._getframe(1).f_code.co_filename
+        if "collective/blockpagetranslator" in caller:
+            raise AssertionError(f"{self.filename}'s bytes were read")
+        return real(self)
+
+    monkeypatch.setattr(NamedBlobFile, "data", property(refuse))
+    monkeypatch.setattr(NamedBlobFile, "_data", property(refuse))
+
+
+def test_sharing_a_file_never_reads_it(report, unread):
+    translate.translate_item(report, stub)
+    report.file = pdf()
+    translate.translate_item(report, stub)
+    assert fr(report).file is report.file
+
+
+def test_dating_a_file_current_never_reads_it(report, unread):
+    translate.translate_item(report, stub)
+    report.file = pdf()
+    report.setModificationDate(fr(report).modified() + 1)
+    assert translate.mark_current(report, "fr")
+    assert fr(report).file is report.file
+
+
+def test_a_person_s_file_is_told_apart_without_reading_it(report, unread):
+    translate.translate_item(report, stub)
+    theirs = pdf(b"%PDF-1.4 rapport", "rapport.pdf")
+    fr(report).file = theirs
+    report.file = pdf()
+    translate.translate_item(report, stub)
+    assert fr(report).file is theirs
 
 
 def test_a_page_s_rich_text_is_not_shared(portal, folder):

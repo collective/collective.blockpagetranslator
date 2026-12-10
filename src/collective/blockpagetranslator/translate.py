@@ -67,6 +67,7 @@ from collective.blockpagetranslator.behaviors import ID
 from collective.blockpagetranslator.behaviors import SOURCE_UID
 from collective.blockpagetranslator.behaviors import IMachineTranslation
 from collective.blockpagetranslator.ids import keeps_ids
+from collective.blockpagetranslator.ids import named_by_its_file
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translated_ids
 from collective.blockpagetranslator.uids import translation_uid
@@ -88,7 +89,6 @@ from plone.rfc822.interfaces import IPrimaryFieldInfo
 from plone.uuid.interfaces import IUUID
 from zope.component import getUtility
 
-import hashlib
 import re
 import uuid
 
@@ -716,7 +716,11 @@ def mark_current(source, language: str) -> bool:
 
 
 def _file_fingerprint(value) -> str:
-    return hashlib.sha256(value.data).hexdigest()[:16]
+    """Which stored file `value` is, without reading it (a PDF can be large,
+    in remote storage, and the sweep looks at every one in every language):
+    its name, its type, and the time its bytes were set, to the millisecond,
+    which plone.namedfile stamps on each upload (`_modified`)."""
+    return f"{value.filename}|{value.contentType}|{value._modified}"
 
 
 def _share_file(source, translation) -> bool:
@@ -752,11 +756,14 @@ def _share_file(source, translation) -> bool:
 def _name(source, translation, language: str):
     """`translation`, named from its title just translated, if its language's
     translations are (settings.translated_ids) and it still has the id it was
-    made with. A name another item has takes a free one."""
+    made with. A name another item has takes a free one. A file or an image
+    keeps its id (ids.named_by_its_file): it is its file's name, report.pdf,
+    and one named from its translated title would lose its extension."""
     record = _record(translation)
     if (
         language not in translated_ids()
         or keeps_ids(source)
+        or named_by_its_file(source)
         or record.get(ID) != translation.getId()
     ):
         return translation
