@@ -1,7 +1,7 @@
 """A translation's uid is a fixed function of its source's uid and its
 language, so a page can link to a translation before it exists; and a
 translation's links are switched to the pages' translations when it is
-written (pretagov/nswdesignsystem.docs#688)."""
+written."""
 
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.uids import translation_uid
@@ -105,7 +105,7 @@ def test_a_machine_translation_has_the_uid(portal):
 
 def test_a_translation_a_person_makes_has_the_uid(portal):
     # German is translated by people: plone.app.multilingual's own add, as
-    # Inka's and Volto's Translate make it.
+    # Volto's Translate makes it.
     en = page(portal, "about")
     de = ITranslationManager(en).add_translation("de")
     assert api.content.get_uuid(de) == translation_uid(api.content.get_uuid(en), "de")
@@ -171,17 +171,29 @@ def test_a_link_to_an_existing_translation_points_at_it(multilingual_functional)
     assert links(fr_about)[0] == f"../resolveuid/{api.content.get_uuid(old)}"
 
 
-def test_a_link_to_a_file_or_shared_item_is_kept(portal):
-    # A file isn't a page that is translated; an item outside the language
-    # folders (shared templates) has no translation.
+def test_a_link_to_a_file_is_switched_to_the_file_s_translation(portal):
+    # A file is translated as a page is: its translation, with its title in
+    # the page's language, downloads the same file.
     file_ = api.content.create(portal["en"], "File", id="report.pdf")
+    uid = api.content.get_uuid(file_)
+    about = page(portal, "about", linking("About", uid))
+    translate.translate_item(about, Stub())
+    fr_about = ITranslationManager(about).get_translation("fr")
+    assert set(links(fr_about)) == {
+        f"../resolveuid/{translation_uid(uid, 'fr')}",
+        f"resolveuid/{translation_uid(uid, 'fr')}",
+    }
+
+
+def test_a_link_to_a_shared_item_is_kept(portal):
+    # An item outside the language folders (shared templates) has no
+    # translation.
     shared = api.content.create(portal, "Document", id="templates", title="Templates")
-    for target in (file_, shared):
-        uid = api.content.get_uuid(target)
-        about = page(portal, f"about-{target.getId()}", linking("About", uid))
-        translate.translate_item(about, Stub())
-        fr_about = ITranslationManager(about).get_translation("fr")
-        assert links(fr_about)[0] == f"../resolveuid/{uid}"
+    uid = api.content.get_uuid(shared)
+    about = page(portal, "about", linking("About", uid))
+    translate.translate_item(about, Stub())
+    fr_about = ITranslationManager(about).get_translation("fr")
+    assert links(fr_about)[0] == f"../resolveuid/{uid}"
 
 
 def test_a_rerun_after_switching_sends_nothing_and_flags_nothing(portal):

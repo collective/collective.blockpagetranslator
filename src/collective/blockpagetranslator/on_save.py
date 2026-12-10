@@ -13,11 +13,10 @@ to take (sweep.GRACE_SECONDS).
 from collective.blockpagetranslator import chain
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator.translate import is_source
+from collective.blockpagetranslator.translate import translated_type
 from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import translator
-from plone.app.multilingual.interfaces import ITranslatable
-from plone.restapi.behaviors import IBlocks
 from plone.uuid.interfaces import IUUID
 from ZODB.POSException import ConflictError
 from zope.component.hooks import getSite
@@ -40,7 +39,7 @@ TIME_LIMIT = 5.0
 def translate_on_save(obj, event) -> None:
     # What the object is first: a Plone site being created is Dexterity too,
     # and has no settings yet.
-    if not (IBlocks.providedBy(obj) and ITranslatable.providedBy(obj)):
+    if not translated_type(obj):
         return
     # A child added to or removed from it: none of its own blocks changed
     # (the home page, /en, gets one for every page added to it).

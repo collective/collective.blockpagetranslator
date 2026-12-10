@@ -198,7 +198,7 @@ def test_a_dry_run_says_what_is_left(site, recording):
 
 
 def test_the_upgrade_adds_the_cap_and_keeps_the_site_s_settings(site):
-    # A site installed before the cap (staging's /lecc): re-importing the
+    # A site installed before the cap: re-importing the
     # registry would empty its translator and languages too.
     from collective.blockpagetranslator import setuphandlers
     from plone.registry.interfaces import IRegistry

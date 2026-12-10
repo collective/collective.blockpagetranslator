@@ -1,9 +1,8 @@
 """Reading a block's searchableText HTML and writing a translation of it back.
 
-The HTML is the format Inka writes when a frontend asks for it (Inka's
-frontend guide, "Search text as HTML, for translation"). The HTML in these
-tests is what Inka's own tests assert it writes for the same blocks
-(packages/helpers/searchableText.test.js), so both sides pin one format.
+The HTML is the format an editor that knows the blocks' schemas writes on
+save (the README). The HTML in these tests is what such an editor writes for
+the same blocks, so both sides pin one format.
 """
 
 from collective.blockpagetranslator import block_html
@@ -72,7 +71,7 @@ SOURCE_SLATE = [
     },
     {"type": "ul", "children": [{"type": "li", "children": [{"text": "one"}]}]},
 ]
-# What Inka writes for SOURCE_SLATE.
+# What the editor writes for SOURCE_SLATE.
 SOURCE_HTML = (
     '<div data-field="value" data-format="slate">'
     '<p data-slate="0">un<strong data-slate="1">believ</strong>able <a data-slate="2">here</a></p>'
@@ -200,9 +199,9 @@ def test_a_path_the_block_does_not_have_fails_loudly():
         block_html.write_back({"@type": "card"}, '<div data-field="nope/title">x</div>')
 
 
-def test_the_fingerprint_is_inka_s():
-    # Inka records the same fingerprint on a block it translates
-    # (sourceFingerprint, its test vector): a hash of the search text over its
+def test_the_fingerprint_is_the_editor_s():
+    # An editor records the same fingerprint on a block it translates (its
+    # test vector): a hash of the search text over its
     # UTF-16 code units, so an em dash is one and an emoji two.
     assert block_html.fingerprint("Design — We design in English. 👋") == (
         "5646dfa26d09d690"

@@ -2,7 +2,7 @@
 
 A related item is a relation to a page, and plone.app.multilingual copies
 none to a translation. Machine translation writes them as it switches links
-(translate._Links, #688): each related item's translation into the
+(translate._Links): each related item's translation into the
 translation's language where it has one, else the item itself (a file with no
 translation, a page not translated yet). A relation needs the item to exist,
 so a page translated later than the page relating to it is put right when its
