@@ -26,6 +26,7 @@ from plone.app.contenttypes.interfaces import IFile
 from plone.indexer import indexer
 from plone.rfc822.interfaces import IPrimaryFieldInfo
 from Products.CMFCore.utils import getToolByName
+from Products.PortalTransforms.cache import Cache
 from Products.PortalTransforms.libtransforms.utils import MissingBinary
 from ZODB.POSException import ConflictError
 
@@ -35,17 +36,37 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+TEXT = "text/plain"
+
+
+def _cached_text(transforms, blob):
+    """The text convertTo cached on `blob`, under its key and within its
+    `max_sec_in_cache`; None if there is none. Looked up before the file is
+    read: convertTo is given the file's bytes, which on a hit it never uses,
+    so calling it would read the whole file into memory for nothing."""
+    found = Cache(blob).getCache(TEXT)
+    if found is None:
+        return None
+    age, data = found
+    if transforms.max_sec_in_cache and age >= transforms.max_sec_in_cache:
+        return None
+    return data.getData()
+
+
 @indexer(IFile)
 def SearchableText_file(obj) -> str:
     value = IPrimaryFieldInfo(obj).value
     if value is None:
         return SearchableText(obj)
     transforms = getToolByName(obj, "portal_transforms")
-    if transforms._findPath(value.contentType, "text/plain") is None:
+    if transforms._findPath(value.contentType, TEXT) is None:
         return SearchableText(obj)
+    cached = _cached_text(transforms, value._blob)
+    if cached is not None:
+        return _unicode_save_string_concat(SearchableText(obj), cached)
     try:
         transformed = transforms.convertTo(
-            "text/plain",
+            TEXT,
             value.data,
             mimetype=value.contentType,
             filename=value.filename,

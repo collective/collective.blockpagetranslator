@@ -142,3 +142,28 @@ def test_a_replaced_file_is_extracted_as_it_s_uploaded_and_once_for_its_translat
         processQueue()
     assert fr(report).file is report.file
     assert extractor.extractions - before == 2
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """Each time a stored file's bytes are read into memory."""
+    real = NamedBlobFile._getData
+    counted = []
+
+    def counting(self):
+        counted.append(self.filename)
+        return real(self)
+
+    monkeypatch.setattr(NamedBlobFile, "data", property(counting))
+    return counted
+
+
+def test_a_file_whose_text_is_cached_is_not_read_again(report, extractor, reads):
+    translate.translate_item(report, stub)
+    processQueue()
+    reads.clear()
+    for _ in range(3):
+        report.reindexObject()
+        fr(report).reindexObject()
+        processQueue()
+    assert reads == []
