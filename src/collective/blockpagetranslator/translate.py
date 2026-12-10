@@ -66,6 +66,7 @@ from collective.blockpagetranslator.behaviors import FIELD
 from collective.blockpagetranslator.behaviors import ID
 from collective.blockpagetranslator.behaviors import SOURCE_UID
 from collective.blockpagetranslator.behaviors import IMachineTranslation
+from collective.blockpagetranslator.fields import COPIED
 from collective.blockpagetranslator.fields import text_fields
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.ids import named_by_its_file
@@ -78,10 +79,12 @@ from dataclasses import dataclass
 from dataclasses import field
 from html import escape
 from plone import api
+from plone.app.multilingual.interfaces import ILanguageIndependentFolder
 from plone.app.multilingual.interfaces import ILanguageRootFolder
 from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.uuid.utils import uuidToObject
+from plone.dexterity.utils import iterSchemata
 from plone.base.interfaces import ILanguage
 from plone.i18n.normalizer.interfaces import IURLNormalizer
 from plone.namedfile.interfaces import INamedField
@@ -100,6 +103,8 @@ MANUAL = "manual"
 # The page's own fields, translated with its blocks under these keys (a block
 # id never starts with "@").
 PAGE_KEY = "@page/"
+# plone.app.multilingual's language independent folder: shared, never a source.
+LANGUAGE_INDEPENDENT = "LIF"
 
 # Fixed for good: changing it changes the ids of every translation's nested
 # blocks and items (_Builder.mint).
@@ -111,30 +116,30 @@ Translator = Callable[[list[str], str, str], list[str]]
 
 
 def translated_type(obj) -> bool:
-    """Whether machine translation translates items like `obj`: a page with
-    blocks, or a type with the record behavior and no blocks (a File or an
-    Image: its title and description; setuphandlers.add_record_behavior)."""
-    return (
-        IBlocks.providedBy(obj) or IMachineTranslation.providedBy(obj)
-    ) and ITranslatable.providedBy(obj)
+    """Whether machine translation translates `obj`: anything
+    plone.app.multilingual can translate (a page, a file, an image, a folder,
+    a link), so each language has the same structure. Not a language
+    independent folder, which every language shares. Its type needs the
+    record behavior (setuphandlers.add_record_behavior), or writing its
+    translation fails."""
+    return ITranslatable.providedBy(obj) and not ILanguageIndependentFolder.providedBy(
+        obj
+    )
 
 
 def sources(site, default: str) -> list:
     """The catalog's source items (is_source) in the default language's
-    folder, it included: pages with blocks, and the other types machine
-    translation translates (translated_type)."""
-    found = {}
-    for marker in (IBlocks, IMachineTranslation):
+    folder, it included: everything translatable (translated_type), found by
+    the marker plone.app.multilingual indexes on every translatable item."""
+    return [
+        brain
         for brain in site.portal_catalog.unrestrictedSearchResults(
             path="/".join(site[default].getPhysicalPath()),
             Language=default,
-            object_provides={
-                "query": [marker.__identifier__, ITranslatable.__identifier__],
-                "operator": "and",
-            },
-        ):
-            found.setdefault(brain.getPath(), brain)
-    return list(found.values())
+            object_provides=ITranslatable.__identifier__,
+        )
+        if brain.portal_type != LANGUAGE_INDEPENDENT
+    ]
 
 
 def is_source(obj) -> bool:
@@ -331,8 +336,11 @@ def _translation(source, language: str, create: bool):
     if not create:
         return None
     folder = aq_parent(aq_inner(source))
-    if keeps_ids(source) and keeps_ids(folder):
-        # Its translation goes in its folder's (ids.py).
+    if is_source(folder):
+        # Its folder's translation first, and so on up: plone.app.multilingual
+        # makes a translation in the nearest translated folder, so a folder
+        # with none yet would put it a level up (and its folder's would go
+        # higher still). Each language then has the same structure.
         _translation(folder, language, create=True)
     manager.add_translation(language)
     # Got again: registering it may have renamed it (ids.py).
@@ -676,6 +684,7 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
             source, translation, language, accepted, current
         )
     _share_file(source, translation)
+    _copy_fields(source, translation, language)
     record = _record(translation)
     first_title = "title" not in record and f"{PAGE_KEY}title" in accepted
     for key, translated in accepted.items():
@@ -711,9 +720,35 @@ def mark_current(source, language: str) -> bool:
     if translation.modified() > source.modified():
         return False
     shared = _share_file(source, translation)
+    shared = _copy_fields(source, translation, language) or shared
     translation.notifyModified()
     translation.reindexObject(**({} if shared else {"idxs": ["modified"]}))
     return True
+
+
+def _copy_fields(source, translation, language: str) -> bool:
+    """`translation`'s copied fields (fields.COPIED: a link's address) are
+    `source`'s, a link to an item in the default language switched to that
+    item's translation: set each time machine translation writes it or dates
+    it current. One a person changed (not what machine translation last set)
+    is theirs, and left alone. Whether any changed."""
+    names = {name for schema in iterSchemata(source) for name in schema.names()}
+    record = _record(translation)
+    changed = False
+    for name in COPIED:
+        if name not in names:
+            continue
+        current = getattr(translation, name, None)
+        written = (record.get(name) or {}).get("written")
+        if current and current != written:
+            continue
+        value = _Links(language).switch(getattr(source, name, None))
+        record[name] = {"source": getattr(source, name, None), "written": value}
+        if current != value:
+            setattr(translation, name, value)
+            changed = True
+    setattr(translation, FIELD, record)
+    return changed
 
 
 def _file_fingerprint(value) -> str:

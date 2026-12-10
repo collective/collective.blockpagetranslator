@@ -116,4 +116,13 @@
       handler=".setuphandlers.translate_files"
       />
 
+  <genericsetup:upgradeStep
+      title="Every translatable item is translated"
+      description="Every translatable type gets the machine translation record, so folders and links are translated as pages are, and each language has the same structure"
+      profile="collective.blockpagetranslator:default"
+      source="1006"
+      destination="1007"
+      handler=".setuphandlers.translate_every_type"
+      />
+
 </configure>

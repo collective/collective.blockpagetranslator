@@ -63,6 +63,15 @@ this translates whole pages, and keeps them translated.
   profile adds to every type with blocks, and to File and Image): what each
   was translated from, and what was written. One whose text is no longer what
   was written is a person's, and left alone.
+- **Every translatable item is translated, so each language has the same
+  structure.** Not a list of types: anything in the default language's folder
+  that plone.app.multilingual can translate is a source (a page, a folder, a
+  file, an image, a link), except its language independent folder, which every
+  language shares. A folder's translation is made before anything in it, so
+  /en/publications/videos/talk's French is in /fr/publications/videos'
+  translation, not a level up; a translation found a level up is moved into
+  it. A link's address is copied, a link to an item in the default language
+  switched to that item's translation.
 - **Files and images are translated too.** A File or Image has no blocks:
   its title and description are translated, and its file is its source's,
   the same stored file rather than a copy, set each time its translation is

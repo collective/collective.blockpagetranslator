@@ -14,6 +14,12 @@ its own, beside the field:
 
 A field of any other kind (a `URI`, an `ASCIILine`, a date, a choice, a
 relation, a file) is never sent: only those two exact text types are words.
+
+A link's address is text that isn't words, on a type whose schema is made from
+a model file (plone.app.contenttypes' Link), so its field can't be marked
+beside it: it is named in COPIED. It is copied into the translation, a link to
+an item in the default language switched to that item's translation
+(translate._copy_fields).
 """
 
 from plone.app.event.dx.behaviors import IEventBasic
@@ -56,6 +62,9 @@ for schema, name in NOT_WORDS:
 for schema, name in SETTINGS:
     alsoProvides(schema[name], ILanguageIndependentField)
 
+# Fields copied into a translation, by name: a link's address.
+COPIED = ("remoteUrl",)
+
 WORDS = (TextLine, Text)
 # Always first, and always words: the page's own title and description, which
 # a type may have without a schema field (a site's own base class).
@@ -78,6 +87,6 @@ def text_fields(obj) -> list[str]:
     names = list(FIRST)
     for schema in iterSchemata(obj):
         for name in schema.names():
-            if name not in names and words(schema[name]):
+            if name not in names and name not in COPIED and words(schema[name]):
                 names.append(name)
     return names

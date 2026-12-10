@@ -230,21 +230,22 @@ def test_a_translation_with_a_block_a_person_added_is_not_rebuilt(page):
     assert "mine" in fr(page).blocks
 
 
-def test_a_page_in_a_folder_with_no_translation_stays_where_it_was_made(portal):
-    # A folder of files is no translation source: plone.app.multilingual
-    # makes its pages' translations in the nearest folder that has one.
+def test_a_page_in_a_folder_is_in_the_folder_s_translation(portal):
+    # A folder is translated as any translatable item is, made on the way to a
+    # page in it, so the page's translation is at the same place.
     from plone.dexterity.utils import createContentInContainer
 
-    # As an import makes it: the site's type rules would refuse it here.
+    # As an import makes it: the site's type rules would refuse it here, and
+    # in its translation's language folder.
     folder = createContentInContainer(
         portal["en"], "Folder", checkConstraints=False, id="files", title="Files"
     )
+    lrf = api.portal.get_tool("portal_types")["LRF"]
+    lrf.allowed_content_types = (*lrf.allowed_content_types, "Folder")
     page = make(folder, "inside", a=card("Inside"))
     translate.translate_item(page, stub)
-    assert fr(page).__parent__ == portal["fr"]
+    assert fr(page).__parent__ == translate.translation_of(folder, "fr")
     assert not follow.out_of_date(page, "fr")
-    translate.translate_item(page, stub)
-    assert translate.translation_of(folder, "fr") is None
 
 
 def test_the_shared_folder_is_never_an_orphan(portal):

@@ -249,7 +249,9 @@ def test_file_and_image_have_the_record(portal):
     assert BEHAVIOR in types["Image"].behaviors
 
 
-def test_the_upgrade_has_the_sweep_find_a_file_made_before(portal, folder):
+def test_the_upgrade_lets_a_file_made_before_be_translated(portal, folder):
+    """The sweep finds every translatable item, files among them, with no
+    reindex; the upgrade gives the type the record its translation needs."""
     fti = api.portal.get_tool("portal_types")["File"]
     fti.manage_changeProperties(
         behaviors=tuple(b for b in fti.behaviors if b != BEHAVIOR)
@@ -257,10 +259,9 @@ def test_the_upgrade_has_the_sweep_find_a_file_made_before(portal, folder):
     item = api.content.create(folder, "File", id="old.pdf", title="Old report")
     item.file = pdf(name="old.pdf")
     item.reindexObject()
-    assert "/plone/en/publications/old.pdf" not in [
-        path for path, _ in sweep.stale_pages(portal)
-    ]
     translate_files(None)
     assert "/plone/en/publications/old.pdf" in [
         path for path, _ in sweep.stale_pages(portal)
     ]
+    translate.translate_item(item, stub)
+    assert fr(item).title == "FR Old report"
