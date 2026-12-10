@@ -1,0 +1,1 @@
+The sweep finds Plone sites kept in folders, such as a database mounted at /<slot>/mnt, not only those at the Zope root.

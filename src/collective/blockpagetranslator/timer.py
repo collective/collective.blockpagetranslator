@@ -36,14 +36,24 @@ class Running:
         self.thread.join()
 
 
+def _sites_in(container) -> list[str]:
+    """The Plone sites in `container` and in its folders, at any depth: a
+    hosting setup may keep its sites in folders (a database mounted at
+    /<slot>/mnt) rather than at the Zope root. A site's own content is never
+    looked into."""
+    found = []
+    for obj in container.objectValues():
+        if getattr(obj, "portal_type", None) == "Plone Site":
+            found.append("/".join(obj.getPhysicalPath()))
+        elif obj.meta_type == "Folder":
+            found += _sites_in(obj)
+    return found
+
+
 def _sites() -> list[str]:
     app = Zope2.app()
     try:
-        return [
-            "/".join(obj.getPhysicalPath())
-            for obj in app.objectValues()
-            if getattr(obj, "portal_type", None) == "Plone Site"
-        ]
+        return _sites_in(app)
     finally:
         app._p_jar.close()
 

@@ -10,7 +10,10 @@ from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
+from OFS.Folder import manage_addFolder
+from Products.CMFPlone.factory import addPloneSite
 from zope.interface import alsoProvides
+from zope.interface import noLongerProvides
 
 import threading
 import time
@@ -63,6 +66,24 @@ def test_the_timer_sweeps_every_site(multilingual_functional, monkeypatch):
         assert translated.block(fr, "a")["title"] == "[fr] Imported"
     finally:
         running.stop()
+
+
+def test_the_timer_finds_sites_in_folders(multilingual_functional):
+    """A hosting setup may keep its sites in folders (a database mounted at
+    /<slot>/mnt), not at the Zope root: the timer sweeps those too."""
+    app = multilingual_functional["app"]
+    manage_addFolder(app, "slot")
+    manage_addFolder(app["slot"], "mnt")
+    # A plain site: the layer's request asks plone.app.multilingual to set up
+    # every site whose languages change.
+    noLongerProvides(app.REQUEST, IPloneAppMultilingualInstalled)
+    addPloneSite(app["slot"]["mnt"], "nested")
+    transaction.commit()
+
+    found = timer._sites()
+
+    assert "/slot/mnt/nested" in found
+    assert "/" + multilingual_functional["portal"].getId() in found
 
 
 def test_the_timer_sweeps_when_it_starts(multilingual_functional, monkeypatch):
