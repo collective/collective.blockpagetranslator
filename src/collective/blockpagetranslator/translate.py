@@ -82,14 +82,8 @@ from plone import api
 from plone.app.multilingual.interfaces import ILanguageIndependentFolder
 from plone.app.multilingual.interfaces import ILanguageRootFolder
 from plone.app.multilingual.interfaces import ITranslatable
-from plone.app.multilingual.events import ObjectTranslatedEvent
-from plone.app.multilingual.events import ObjectWillBeTranslatedEvent
-from plone.app.multilingual.interfaces import ITranslationCloner
-from plone.app.multilingual.interfaces import ITranslationIdChooser
-from plone.app.multilingual.interfaces import ITranslationLocator
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.uuid.utils import uuidToObject
-from plone.dexterity.utils import createContentInContainer
 from plone.dexterity.utils import iterSchemata
 from plone.base.interfaces import ILanguage
 from plone.i18n.normalizer.interfaces import IURLNormalizer
@@ -98,7 +92,6 @@ from plone.restapi.behaviors import IBlocks
 from plone.rfc822.interfaces import IPrimaryFieldInfo
 from plone.uuid.interfaces import IUUID
 from zope.component import getUtility
-from zope.event import notify
 
 import re
 import uuid
@@ -349,7 +342,7 @@ def _translation(source, language: str, create: bool):
         # with none yet would put it a level up (and its folder's would go
         # higher still). Each language then has the same structure.
         _translation(folder, language, create=True)
-    _add_translation(source, language)
+    manager.add_translation(language)
     # Got again: registering it may have renamed it (ids.py).
     translation = manager.get_translation(language)
     if IMachineTranslation.providedBy(translation):
@@ -360,30 +353,6 @@ def _translation(source, language: str, create: bool):
     state = api.content.get_state(source, default=None)
     if state is not None and api.content.get_state(translation, default=None) != state:
         api.content.transition(translation, to_state=state)
-    return translation
-
-
-def _add_translation(source, language: str):
-    """plone.app.multilingual's add_translation, step for step (its events,
-    the translation's place, id and language independent fields), with one
-    difference: the translation is made where its source's translation goes
-    whatever the folder's types allow. Its source is there, by an import or a
-    type allowed then, so the language's structure is the same; Plone's add
-    rule (invokeFactory's) would refuse a folder of files in a page, or in a
-    language folder."""
-    notify(ObjectWillBeTranslatedEvent(source, language))
-    parent = ITranslationLocator(source)(language)
-    translation = createContentInContainer(
-        parent,
-        source.portal_type,
-        checkConstraints=False,
-        id=ITranslationIdChooser(source)(parent, language),
-    )
-    ITranslationCloner(source)(translation)
-    ILanguage(translation).set_language(language)
-    translation.reindexObject()
-    ITranslationManager(source).register_translation(language, translation)
-    notify(ObjectTranslatedEvent(source, translation, language))
     return translation
 
 
