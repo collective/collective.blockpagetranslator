@@ -1,0 +1,1 @@
+A page whose translation raises no longer stops a batch: it is logged with its error and left stale, the batch goes on with the next page, and the next scan finds it again. A chain whose only stale pages fail ends.
