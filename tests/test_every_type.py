@@ -41,14 +41,8 @@ def portal(multilingual, monkeypatch):
     portal = multilingual["portal"]
     setRoles(portal, TEST_USER_ID, ["Manager"])
     alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
-    # Folders anywhere, as on a site whose folders hold files and images: the
-    # test site's language folders and pages allow none.
-    types = api.portal.get_tool("portal_types")
-    types["Folder"].global_allow = True
-    for name in ("LRF", "Folder"):
-        if types[name].filter_content_types:
-            allowed = tuple(types[name].allowed_content_types)
-            types[name].allowed_content_types = (*allowed, "Folder", "Link")
+    # The test site's types allow no Folder in a language folder: as on a site
+    # whose folders came by import, which doesn't check what a type allows.
     return portal
 
 
@@ -91,6 +85,16 @@ def folder(container, name, title, description=""):
 
 def fr(obj):
     return ITranslationManager(obj).get_translation("fr")
+
+
+def test_a_translation_is_made_where_the_site_s_types_would_refuse_it(portal, videos):
+    """Its source is there (an import put it there), so its translation goes
+    there too: a language folder that allows no Folder still gets one."""
+    types = api.portal.get_tool("portal_types")
+    assert "Folder" not in types["LRF"].allowed_content_types
+    translate.translate_item(videos, stub)
+    assert fr(videos).portal_type == "Folder"
+    assert fr(videos).Language() == "fr"
 
 
 def test_a_folder_is_a_source(videos):
