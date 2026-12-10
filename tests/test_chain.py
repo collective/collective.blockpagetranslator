@@ -334,3 +334,47 @@ def test_a_batch_s_response_sends_a_byte_now_and_then_while_it_works(
     assert first.strip() == b"" and first_at < 1.0  # before the batch is done
     body = b"".join(chunk for _, chunk in chunks)
     assert json.loads(body)["translated"]  # its outcome, after the spaces
+
+
+def test_a_page_that_fails_is_logged_and_the_batch_goes_on(server, monkeypatch, caplog):
+    """A bug in one page's translation doesn't stop the site's: the page is
+    logged with its error and left stale, the batch goes on with the next,
+    and the next scan finds it again."""
+    portal = server["portal"]
+    broken, fine = stale_pages(portal, ["Broken", "Fine"])
+    broken_uid = portal["en"][broken].UID()
+    translate_page = sweep.translate_page
+
+    def failing(site_path, uid, *args, **kwargs):
+        if uid == broken_uid:
+            raise ValueError("Disallowed subobject type: Folder")
+        return translate_page(site_path, uid, *args, **kwargs)
+
+    monkeypatch.setattr(sweep, "translate_page", failing)
+    site_path = "/" + portal.getId()
+
+    outcome = in_its_thread(lambda: sweep.batch(site_path, 10, rescan=False))
+
+    assert outcome["failed"] == [f"{site_path}/en/{broken}"]
+    assert outcome["translated"] == [f"{site_path}/en/{fine}"]
+    assert has_french(portal, fine) and not has_french(portal, broken)
+    assert "Disallowed subobject type: Folder" in caplog.text
+
+
+def test_a_chain_whose_only_stale_pages_fail_ends(server, monkeypatch):
+    portal = server["portal"]
+    stale_pages(portal, ["Broken"])
+
+    def failing(*args, **kwargs):
+        raise ValueError("Disallowed subobject type: Folder")
+
+    monkeypatch.setattr(sweep, "translate_page", failing)
+    sent = []
+    monkeypatch.setattr(chain, "start", lambda *args, **kwargs: sent.append(args))
+
+    response = requests.post(
+        batch_url(server), headers={chain.HEADER: SECRET}, timeout=60
+    )
+
+    assert response.json()["failed"]
+    assert sent == []

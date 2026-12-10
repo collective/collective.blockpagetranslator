@@ -416,6 +416,28 @@ def still_stale(site, uid: str) -> bool:
     return bool(stale_languages(site, brain._unrestrictedGetObject()))
 
 
+def _one_page(site_path: str, path: str, uid: str, check: bool) -> str:
+    """Translate one stale page of a batch: "translated"; "passed" (nothing
+    written: with `check`, a page on a list made earlier that isn't stale any
+    more); "conflicted" (editors are saving: a later round); or "failed" (its
+    translation raised: logged with its error, left stale, and found again by
+    the next scan, so a bug in one page doesn't stop the site's)."""
+    if check and not in_site(
+        site_path, lambda site: still_stale(site, uid), commit=False
+    ):
+        return "passed"
+    try:
+        done = translate_page(
+            site_path, uid, deadline=time.monotonic() + PAGE_SECONDS, retry=False
+        )
+    except ConflictError:
+        return "conflicted"
+    except Exception:
+        logger.exception("translating %s failed; left stale", path)
+        return "failed"
+    return "translated" if done else "passed"
+
+
 def batch(
     site_path: str,
     seconds: float = BATCH_SECONDS,
@@ -423,8 +445,9 @@ def batch(
     rescan: bool = True,
 ) -> dict:
     """One batch: `{"translated": [paths], "remaining": [paths], "left":
-    [(path, uid)]}`, with `"conflicted": [paths]` when pages' writes met
-    editors' saves (left for a later round), `"deleted"` and `"kept"` when
+    [(path, uid)]}`, with `"failed": [paths]` when a page's translation
+    raised (logged, left stale), `"conflicted": [paths]` when pages' writes
+    met editors' saves (left for a later round), `"deleted"` and `"kept"` when
     translations of sources that are gone were found (follow.remove_orphans),
     or `{"busy": True}` when another process holds the site's claim. Run in a
     thread with no transaction of its own (page_translation).
@@ -453,28 +476,23 @@ def batch(
             else [tuple(page) for page in pages]
         )
         deadline = time.monotonic() + seconds
-        translated, conflicted = [], []
+        results: dict[str, list[str]] = {
+            "translated": [],
+            "conflicted": [],
+            "failed": [],
+            "passed": [],
+        }
         reached = 0
         for path, uid in stale:
             if time.monotonic() >= deadline:
                 break
             reached += 1
-            if not scanned and not in_site(
-                site_path, lambda site, uid=uid: still_stale(site, uid), commit=False
-            ):
-                continue
-            try:
-                done = translate_page(
-                    site_path,
-                    uid,
-                    deadline=time.monotonic() + PAGE_SECONDS,
-                    retry=False,
-                )
-            except ConflictError:
-                conflicted.append(path)  # editors are saving: a later round
-                continue
-            if done:
-                translated.append(path)
+            results[_one_page(site_path, path, uid, check=not scanned)].append(path)
+        translated, conflicted, failed = (
+            results["translated"],
+            results["conflicted"],
+            results["failed"],
+        )
         left = stale[reached:]
         remaining = (
             [path for path, _ in in_site(site_path, stale_pages, commit=False)]
@@ -488,6 +506,8 @@ def batch(
             outcome["shown"] = shown
         if conflicted:
             outcome["conflicted"] = conflicted
+        if failed:
+            outcome["failed"] = failed
         outcome.update({key: paths for key, paths in orphans.items() if paths})
         return outcome
     finally:
