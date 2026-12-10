@@ -7,4 +7,11 @@
       name="IBlocks"
       />
 
+  <!-- In place of plone.app.contenttypes', under its name: a File's text is
+       extracted once for every item sharing the file (file_text.py). -->
+  <adapter
+      factory=".file_text.SearchableText_file"
+      name="SearchableText"
+      />
+
 </configure>
