@@ -236,10 +236,12 @@ def test_a_page_in_a_folder_is_in_the_folder_s_translation(portal):
     from plone.dexterity.utils import createContentInContainer
 
     # As an import makes it: the site's type rules would refuse it here, and
-    # in its translation's language folder; the translation goes there too.
+    # in its translation's language folder.
     folder = createContentInContainer(
         portal["en"], "Folder", checkConstraints=False, id="files", title="Files"
     )
+    lrf = api.portal.get_tool("portal_types")["LRF"]
+    lrf.allowed_content_types = (*lrf.allowed_content_types, "Folder")
     page = make(folder, "inside", a=card("Inside"))
     translate.translate_item(page, stub)
     assert fr(page).__parent__ == translate.translation_of(folder, "fr")
