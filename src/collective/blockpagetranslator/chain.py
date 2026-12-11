@@ -4,9 +4,11 @@ pages are stale, sends the next batch's request to the site's address.
 
 For a host that suspends web servers its proxy sees no requests for: a thread's
 work is invisible to it, and with several servers it may stop any one whose
-load is low. Here the server doing a batch always has a request open, and the
-chain goes on from whichever server did the last batch: the one that sent the
-request may be suspended while it waits.
+load is low. Here the chain goes on from whichever server did the last batch:
+the one that sent the request may be suspended while it waits. An open request
+doesn't protect the server doing the batch, though: a host with a server too
+many may suspend that one in the middle of it. So every server also watches
+(watch): a chain that was interrupted is picked up by any server still running.
 
 Settings, in the web server's environment only (never a script's: the release,
 an import and every zconsole script start Zope too):
@@ -24,12 +26,17 @@ collective.blockpagetranslator.chain <site path>`, with the same settings in
 its environment, waits for the first batch. The site's claim lets one
 batch at a time run, so a chain started beside another ends at once. A chain
 ends when no page is stale, the site is busy, or a batch makes no progress
-(what is left is logged); if a batch dies (a restart, a host event), its claim
-expires and the next start goes on.
+(what is left is logged). If a batch dies (a suspend, a restart), its claim is
+abandoned; if the request for the next batch fails, the site's note that one is
+due (DUE) stays. A watching server finds either once it is CLAIM_SECONDS old,
+and starts the chain again. A chain that ended leaves neither.
 """
 
 from collective.blockpagetranslator import sweep
+from collective.blockpagetranslator.page_translation import in_site
+from persistent.mapping import PersistentMapping
 from Products.Five.browser import BrowserView
+from zope.annotation.interfaces import IAnnotations
 from zope.component.hooks import getSite
 from zope.interface import implementer
 from ZPublisher.Iterators import IUnboundStreamIterator
@@ -61,6 +68,14 @@ TICK_SECONDS = 10.0
 # How long a request waits for its batch: a batch has BATCH_SECONDS, and the
 # page it is on has up to PAGE_SECONDS of its own, beside two scans.
 TIMEOUT_SECONDS = 300.0
+# On the site, while its chain goes on: since when its next batch is due.
+DUE = "collective.blockpagetranslator.chain.due"
+# How often a server looks for an interrupted chain. Seldom: it is the
+# exception, and what it left can wait. Looking reads the site's two notes
+# from the database; a request is sent only when a chain is picked up.
+WATCH_SECONDS = 900.0
+# Set to stop the watch (tests; a server's ends with its process).
+WATCH_STOPPED = threading.Event()
 
 
 def configured() -> bool:
@@ -97,10 +112,11 @@ def send(site_path: str, pages: list | None = None) -> None:
         logger.error("the sweep's chain stopped: %s failed: %s", url, error)
         return
     logger.info(
-        "batch on %s: %d translated, %d remaining",
+        "batch on %s: %d translated, %d remaining%s",
         site_path,
         len(outcome.get("translated", [])),
         len(outcome.get("remaining", [])),
+        "" if pages is None else f" of the {len(pages)} it was given",
     )
 
 
@@ -151,7 +167,60 @@ def on_server_start(event) -> None:
         return
     for site_path in _sites():
         start(site_path)
+    threading.Thread(
+        target=watch,
+        args=(WATCH_STOPPED,),
+        name="blockpagetranslator-watch",
+        daemon=True,
+    ).start()
     logger.info("the sweep's chain is on: %s", os.environ[URL])
+
+
+def _set_due(site, going_on: bool) -> None:
+    """Note on the site that its chain's next batch is due now, or that the
+    chain has ended."""
+    annotations = IAnnotations(site)
+    due = annotations.get(DUE)
+    if not going_on:
+        if due is not None:
+            annotations.pop(DUE)
+    elif due is None:
+        annotations[DUE] = PersistentMapping(at=time.time())
+    else:
+        # Only the note itself changes, never the site's annotations.
+        due["at"] = time.time()
+
+
+def _interrupted(site) -> bool:
+    """Whether the site's chain (or whatever held its claim) stopped without
+    ending: its claim is abandoned, or nobody holds one and a batch has been
+    due for as long."""
+    annotations = IAnnotations(site)
+    left = annotations.get(sweep.CLAIM)
+    if left is None:
+        left = annotations.get(DUE)
+    return left is not None and time.time() - left["at"] >= sweep.CLAIM_SECONDS
+
+
+def pick_up(site_path: str) -> None:
+    """Start the site's chain again if it was interrupted. Several servers may
+    at once: the claim lets one go on."""
+    if in_site(site_path, _interrupted, commit=False):
+        logger.warning("%s: the sweep's chain was interrupted; going on", site_path)
+        start(site_path)
+
+
+def watch(stopped: threading.Event) -> None:
+    """Every WATCH_SECONDS, pick up the chains that were interrupted, on every
+    site. A round that fails is logged, and the next one goes on: the database
+    can be out of reach for a while (a suspended server's connections are dead
+    when it resumes), and this thread is what recovers from that."""
+    while not stopped.wait(WATCH_SECONDS):
+        try:
+            for site_path in _sites():
+                pick_up(site_path)
+        except Exception:
+            logger.exception("looking for interrupted chains failed")
 
 
 class BatchView(BrowserView):
@@ -196,6 +265,8 @@ class BatchStream:
         self.site_path = site_path
         self.pages = pages
         self.outcome: dict = {}
+        self.going_on = False
+        self.next_pages: list | None = None
         self.done = threading.Event()
         self.finished = False
         threading.Thread(
@@ -207,6 +278,16 @@ class BatchStream:
             self.outcome = sweep.batch(
                 self.site_path, sweep.BATCH_SECONDS, pages=self.pages, rescan=False
             )
+            # A busy site's chain is another's: its note is left.
+            if not self.outcome.get("busy"):
+                self.going_on, self.next_pages = _next(
+                    self.site_path, self.pages, self.outcome
+                )
+                in_site(
+                    self.site_path,
+                    lambda site: _set_due(site, self.going_on),
+                    commit=True,
+                )
         except BaseException as error:
             logger.exception("a batch on %s failed", self.site_path)
             self.outcome = {"error": repr(error)}
@@ -222,10 +303,8 @@ class BatchStream:
         if not self.done.wait(TICK_SECONDS):
             return b" "
         self.finished = True
-        if "error" not in self.outcome:
-            going_on, next_pages = _next(self.site_path, self.pages, self.outcome)
-            if going_on:
-                start(self.site_path, pages=next_pages)
+        if self.going_on and "error" not in self.outcome:
+            start(self.site_path, pages=self.next_pages)
         return json.dumps(self.outcome).encode()
 
 
@@ -235,10 +314,9 @@ def _next(
     """Whether the chain goes on, and the pages its next batch takes (None:
     it scans). A batch that had a list goes on with the rest of it, or scans
     once it is done; a batch that scanned goes on with a slice of what it
-    didn't reach. It ends when the site is busy, a scan finds nothing left,
-    or a batch makes no progress (what's left is logged)."""
-    if outcome.get("busy"):
-        return False, None
+    didn't reach. It ends when a scan finds nothing left, or a batch makes no
+    progress (what's left is logged). A busy site never gets here
+    (BatchStream)."""
     left = outcome["left"]
     if pages is not None:
         if len(left) >= len(pages):

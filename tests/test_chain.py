@@ -62,6 +62,36 @@ def has_french(portal, page_id) -> bool:
     return ITranslationManager(portal["en"][page_id]).has_translation("fr")
 
 
+@pytest.fixture(autouse=True)
+def watch_stops(monkeypatch):
+    """The watch a test starts ends with it."""
+    stopped = threading.Event()
+    monkeypatch.setattr(chain, "WATCH_STOPPED", stopped, raising=False)
+    yield
+    stopped.set()
+    for thread in threading.enumerate():
+        if thread.name == "blockpagetranslator-watch":
+            thread.join(timeout=30)
+            assert not thread.is_alive()
+
+
+@pytest.fixture
+def soon(monkeypatch):
+    """A claim is abandoned after 2 seconds, and the watch looks every half
+    second."""
+    monkeypatch.setattr(sweep, "CLAIM_SECONDS", 2.0)
+    monkeypatch.setattr(chain, "WATCH_SECONDS", 0.5, raising=False)
+
+
+def until(condition, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.2)
+    return False
+
+
 @pytest.fixture
 def server(multilingual_server, monkeypatch):
     """The site's address (the host's proxy in production) and its secret."""
@@ -378,3 +408,103 @@ def test_a_chain_whose_only_stale_pages_fail_ends(server, monkeypatch):
 
     assert response.json()["failed"]
     assert sent == []
+
+
+def test_a_chain_whose_server_was_suspended_in_a_batch_goes_on_from_another(
+    server, soon
+):
+    """Fly suspends a server it has too many of even with a request open: the
+    batch and the request waiting for it may both be on it, and no server
+    starts. Its claim is all that is left of it; a server still running goes
+    on once the claim is abandoned."""
+    portal = server["portal"]
+    (page,) = stale_pages(portal, ["Left behind"])
+    site_path = "/" + portal.getId()
+    # The suspended server's claim, live when this one starts: the chain this
+    # one starts finds the site busy, and ends.
+    in_site(
+        site_path,
+        lambda site: sweep.claim(site, time.time(), "suspended"),
+        commit=True,
+    )
+
+    chain.on_server_start(None)
+
+    assert until(lambda: has_french(portal, page), 30)
+
+
+def test_a_chain_whose_next_request_failed_goes_on(server, soon, monkeypatch):
+    """Between two batches nobody holds the claim: a next request that fails
+    (the proxy answers 502) leaves no claim behind either."""
+    portal = server["portal"]
+    pages = stale_pages(portal, ["One", "Two"])
+    monkeypatch.setattr(sweep, "BATCH_SECONDS", 0.0001)
+    send = chain.send
+    failing = []
+
+    def fails_once(site_path, pages=None):
+        # The first batch was this test's own request: this is the second's.
+        if not failing:
+            failing.append(site_path)
+            return
+        send(site_path, pages)
+
+    monkeypatch.setattr(chain, "send", fails_once)
+    started = []
+    start = chain.start
+    monkeypatch.setattr(chain, "_sites", lambda: [])  # no chain from the start
+    chain.on_server_start(None)
+    monkeypatch.setattr(chain, "_sites", lambda: ["/" + portal.getId()])
+    monkeypatch.setattr(
+        chain, "start", lambda *a, **kw: started.append(a) or start(*a, **kw)
+    )
+
+    requests.post(batch_url(server), headers={chain.HEADER: SECRET}, timeout=60)
+
+    assert until(lambda: all(has_french(portal, page) for page in pages), 30)
+    assert failing
+
+
+@pytest.mark.parametrize("how", ["nothing stale", "stuck", "live"])
+def test_a_chain_that_ended_or_still_runs_is_left_alone(server, soon, monkeypatch, how):
+    """Only an interrupted chain is picked up: not one that finished, nor one
+    that stopped at a page that can't be translated (it would ask the
+    translator again for ever), nor one whose batch is running."""
+    portal = server["portal"]
+    site_path = "/" + portal.getId()
+    if how == "stuck":
+        stale_pages(portal, ["Stuck"])
+        monkeypatch.setattr(sweep, "translate_page", lambda *args, **kwargs: {})
+    requests.post(batch_url(server), headers={chain.HEADER: SECRET}, timeout=60)
+    lease = sweep.Lease(site_path)
+    if how == "live":
+        assert lease.acquire()
+    try:
+        started = []
+        monkeypatch.setattr(chain, "start", lambda *a, **kw: started.append(a))
+        time.sleep(3)  # longer than a claim lasts unrenewed
+        chain.pick_up(site_path)
+        assert started == []
+    finally:
+        if how == "live":
+            lease.release()
+
+
+def test_the_watch_goes_on_after_a_round_that_fails(soon, monkeypatch):
+    """The database may be out of reach for a while (its connections die with
+    a suspend)."""
+    monkeypatch.setenv(chain.URL, "http://localhost:8080")
+    monkeypatch.setenv(chain.SECRET, SECRET)
+    rounds = []
+
+    def sites():
+        rounds.append(1)
+        if len(rounds) == 2:
+            raise RuntimeError("server closed the connection unexpectedly")
+        return []
+
+    monkeypatch.setattr(chain, "_sites", sites)
+
+    chain.on_server_start(None)
+
+    assert until(lambda: len(rounds) >= 4, 10)
