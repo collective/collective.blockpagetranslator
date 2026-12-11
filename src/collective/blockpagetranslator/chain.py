@@ -25,17 +25,23 @@ script (an import) has changed the site: `python -m
 collective.blockpagetranslator.chain <site path>`, with the same settings in
 its environment, waits for the first batch. The site's claim lets one
 batch at a time run, so a chain started beside another ends at once. A chain
-ends when no page is stale, the site is busy, or a batch makes no progress
-(what is left is logged). If a batch dies (a suspend, a restart), its claim is
-abandoned; if the request for the next batch fails, the site's note that one is
-due (DUE) stays. A watching server finds either once it is CLAIM_SECONDS old,
-and starts the chain again. A chain that ended leaves neither.
+goes through every stale page (a pass), and then through those still stale
+again for as long as a pass translates something: a page that fails, however
+slowly, never keeps the others from being tried, and isn't tried for ever. It
+ends when no page is stale, a pass translates nothing (what couldn't be
+translated is logged), or the site is busy.
+
+If a batch dies (a suspend, a restart), its claim is abandoned; if the request
+for the next batch fails, the site's note that one is due (DUE) stays. A
+watching server finds either once it is CLAIM_SECONDS old, and starts the
+chain again. A chain that ended leaves neither.
 """
 
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator.page_translation import in_site
 from persistent.mapping import PersistentMapping
 from Products.Five.browser import BrowserView
+from typing import TypedDict
 from zope.annotation.interfaces import IAnnotations
 from zope.component.hooks import getSite
 from zope.interface import implementer
@@ -60,8 +66,9 @@ SECRET = "BLOCKPAGETRANSLATOR_CHAIN_SECRET"  # noqa: S105 - the setting's name
 HEADER = "X-Blockpagetranslator-Chain"
 VIEW = "blockpagetranslator-batch"
 # How many of the pages a batch didn't reach it passes on to the next: the
-# next batch takes those without scanning, and scans again once they are
-# done. Not all of them: on a big site the list is long.
+# next batch takes those without scanning, and once they are done a batch
+# scans again, going on after them. Not all of them: on a big site the list
+# is long.
 SLICE = 50
 # How often a batch's response sends a space while the batch runs.
 TICK_SECONDS = 10.0
@@ -91,12 +98,23 @@ def configured() -> bool:
     return True
 
 
-def send(site_path: str, pages: list | None = None) -> None:
-    """One batch's request to `site_path`, waited for: with `pages`, the
-    (path, uid) it takes instead of scanning. A request that fails is logged:
-    the chain has stopped, until the next start."""
+class Step(TypedDict, total=False):
+    """Where a chain is, passed from a batch to the next in its request. A
+    chain starts with none of it."""
+
+    # The (path, uid) the batch takes instead of scanning.
+    pages: list
+    # The position (sweep.batch) the next scan of this pass goes on after.
+    after: list
+    # Whether this pass has translated a page.
+    progress: bool
+
+
+def send(site_path: str, step: Step | None = None) -> None:
+    """One batch's request to `site_path`, waited for. A request that fails
+    is logged: the chain has stopped, until it is picked up (watch)."""
     url = f"{os.environ[URL].rstrip('/')}{site_path}/@@{VIEW}"
-    body = json.dumps({"pages": pages}).encode()
+    body = json.dumps(step or {}).encode()
     # configured() allows only http and https URLs.
     request = urllib.request.Request(  # noqa: S310
         url,
@@ -111,27 +129,34 @@ def send(site_path: str, pages: list | None = None) -> None:
         # URLError covers HTTPError and a refused connection.
         logger.error("the sweep's chain stopped: %s failed: %s", url, error)
         return
+    if outcome.get("busy"):
+        logger.info("%s: another batch is running; this chain ends", site_path)
+        return
+    if "error" in outcome:
+        logger.error("a batch on %s failed: %s", site_path, outcome["error"])
+        return
+    pages = (step or {}).get("pages")
     logger.info(
         "batch on %s: %d translated, %d remaining%s",
         site_path,
-        len(outcome.get("translated", [])),
-        len(outcome.get("remaining", [])),
+        len(outcome["translated"]),
+        len(outcome["remaining"]),
         "" if pages is None else f" of the {len(pages)} it was given",
     )
 
 
 def start(
-    site_path: str, delay: float = 0.0, pages: list | None = None
+    site_path: str, delay: float = 0.0, step: Step | None = None
 ) -> threading.Thread | None:
     """Start a chain on `site_path` after `delay` seconds, from a thread of
-    its own (with `pages`, its first batch takes those: send); None where the
-    chain isn't configured."""
+    its own (with `step`, go on with one from there); None where the chain
+    isn't configured."""
     if not configured():
         return None
 
     def run() -> None:
         time.sleep(delay)
-        send(site_path, pages)
+        send(site_path, step)
 
     thread = threading.Thread(target=run, name="blockpagetranslator-chain", daemon=True)
     thread.start()
@@ -243,9 +268,9 @@ class BatchView(BrowserView):
             return ""
         site_path = "/".join(getSite().getPhysicalPath())
         body = self.request.get("BODY") or b"{}"
-        pages = json.loads(body).get("pages")
+        step = json.loads(body)
         response.setHeader("Content-Type", "application/json")
-        return BatchStream(site_path, pages)
+        return BatchStream(site_path, step)
 
 
 @implementer(IUnboundStreamIterator)
@@ -261,12 +286,11 @@ class BatchStream:
     fails is logged with its error, and its outcome says so: the status has
     gone out already; the chain ends there, until its next start."""
 
-    def __init__(self, site_path: str, pages: list | None):
+    def __init__(self, site_path: str, step: Step):
         self.site_path = site_path
-        self.pages = pages
+        self.step = step
         self.outcome: dict = {}
-        self.going_on = False
-        self.next_pages: list | None = None
+        self.next_step: Step | None = None
         self.done = threading.Event()
         self.finished = False
         threading.Thread(
@@ -276,18 +300,22 @@ class BatchStream:
     def _run(self) -> None:
         try:
             self.outcome = sweep.batch(
-                self.site_path, sweep.BATCH_SECONDS, pages=self.pages, rescan=False
+                self.site_path,
+                sweep.BATCH_SECONDS,
+                pages=self.step.get("pages"),
+                rescan=False,
+                after=self.step.get("after"),
+                passed_on=SLICE,
             )
             # A busy site's chain is another's: its note is left.
             if not self.outcome.get("busy"):
-                self.going_on, self.next_pages = _next(
-                    self.site_path, self.pages, self.outcome
-                )
+                next_step = _next(self.site_path, self.step, self.outcome)
                 in_site(
                     self.site_path,
-                    lambda site: _set_due(site, self.going_on),
+                    lambda site: _set_due(site, next_step is not None),
                     commit=True,
                 )
+                self.next_step = next_step
         except BaseException as error:
             logger.exception("a batch on %s failed", self.site_path)
             self.outcome = {"error": repr(error)}
@@ -303,40 +331,47 @@ class BatchStream:
         if not self.done.wait(TICK_SECONDS):
             return b" "
         self.finished = True
-        if self.going_on and "error" not in self.outcome:
-            start(self.site_path, pages=self.next_pages)
+        if self.next_step is not None:
+            start(self.site_path, step=self.next_step)
         return json.dumps(self.outcome).encode()
 
 
-def _next(
-    site_path: str, pages: list | None, outcome: dict
-) -> tuple[bool, list | None]:
-    """Whether the chain goes on, and the pages its next batch takes (None:
-    it scans). A batch that had a list goes on with the rest of it, or scans
-    once it is done; a batch that scanned goes on with a slice of what it
-    didn't reach. It ends when a scan finds nothing left, or a batch makes no
-    progress (what's left is logged). A busy site never gets here
-    (BatchStream)."""
-    left = outcome["left"]
-    if pages is not None:
-        if len(left) >= len(pages):
-            return _stuck(site_path, left)
-        return True, left[:SLICE] or None
-    if not left:
-        return False, None
-    if not outcome["translated"]:
-        return _stuck(site_path, left)
-    return True, left[:SLICE]
+def _next(site_path: str, step: Step, outcome: dict) -> Step | None:
+    """The chain's next step after a batch on `step`; None when it ends. A
+    busy site never gets here (BatchStream).
 
-
-def _stuck(site_path: str, left: list) -> tuple[bool, None]:
+    A pass goes through every stale page once: a batch takes the pages it was
+    given, or scans and passes on the next SLICE; once those are done, a scan
+    goes on after them (`after`), so pages that failed, which a scan finds
+    again, never hide those behind them. After a pass that translated
+    something, another one takes what is still stale; one that translated
+    nothing would only fail again."""
+    progress = step.get("progress", False) or bool(outcome["translated"])
+    scanned = step.get("pages") is None
+    after = outcome.get("after") if scanned else step.get("after")
+    if outcome["left"]:
+        going_on = Step(pages=outcome["left"][:SLICE], progress=progress)
+        if after is not None:
+            going_on["after"] = after
+        return going_on
+    if after is not None:
+        return Step(after=after, progress=progress)
+    undone = [
+        path
+        for key in ("failed", "conflicted", "unchanged")
+        for path in outcome.get(key, [])
+    ]
+    if scanned and "after" not in step and not undone:
+        return None  # one scan found every stale page, and they are done
+    if progress:
+        return Step()
     logger.warning(
-        "%s: a batch made no progress; the chain stops with %d page(s) stale: %s",
+        "%s: a pass over the stale pages translated none; the chain ends. The "
+        "last batch's: %s",
         site_path,
-        len(left),
-        ", ".join(path for path, _ in left[:20]),
+        ", ".join(undone[:20]),
     )
-    return False, None
+    return None
 
 
 def main(argv: list[str] = sys.argv) -> int:

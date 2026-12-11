@@ -21,7 +21,6 @@ shell, for a new language.
 
 from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
-from collective.blockpagetranslator import keepalive
 from collective.blockpagetranslator import languages
 from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.page_translation import in_site
@@ -133,8 +132,7 @@ def unwant(site, by: str) -> None:
 
 class Lease:
     """The site's claim for as long as it is held: renewed from a thread of
-    its own every third of CLAIM_SECONDS. While it is held, the web server is
-    kept up, if the site asks (keepalive.py)."""
+    its own every third of CLAIM_SECONDS."""
 
     def __init__(self, site_path: str):
         self.site_path = site_path
@@ -142,12 +140,8 @@ class Lease:
         self._stopping = threading.Event()
         self._renewing: threading.Thread | None = None
         self._lost: LostClaim | None = None
-        self._keepalive: keepalive.KeepAlive | None = None
 
     def acquire(self) -> bool:
-        # Read before the claim is taken: a setting that can't be used fails
-        # with no claim left behind.
-        alive = keepalive.from_environ()
         if not in_site(
             self.site_path, lambda site: claim(site, time.time(), self.by), commit=True
         ):
@@ -156,9 +150,6 @@ class Lease:
             target=self._renew, name="blockpagetranslator-claim", daemon=True
         )
         self._renewing.start()
-        if alive is not None:
-            alive.start()
-            self._keepalive = alive
         return True
 
     def _renew(self) -> None:
@@ -175,8 +166,6 @@ class Lease:
                 return
 
     def release(self) -> None:
-        if self._keepalive is not None:
-            self._keepalive.stop()
         self._stopping.set()
         self._renewing.join()
         in_site(self.site_path, lambda site: release(site, self.by), commit=True)
@@ -349,7 +338,12 @@ def why_stale(site, path: str) -> dict[str, str]:
 
 
 def stale_pages(site) -> list[tuple[str, str]]:
-    """(path, uid) of each source page with a machine language to make or
+    """(path, uid) of each page _stale finds, in its order."""
+    return [(position[2], uid) for position, uid in _stale(site)]
+
+
+def _stale(site) -> list[tuple[tuple[bool, int, str], str]]:
+    """(position, uid) of each source page with a machine language to make or
     update, found by search: by the catalog's translation groups and modified
     dates, no translation built. A source is stale in a machine language when
     its translation group has no member in it, or that machine translation is
@@ -357,7 +351,8 @@ def stale_pages(site) -> list[tuple[str, str]]:
 
     First the items a site finds by path (in a folder that keeps its
     translations' ids: its templates, which every page draws its layout from),
-    then breadth first: shallower pages first, then in path order. Not one
+    then breadth first: shallower pages first, then in path order. A page's
+    position is what it is sorted by, so a scan can go on after it. Not one
     changed in the last GRACE_SECONDS: its save is translating it."""
     if translator() is None:
         return []
@@ -395,12 +390,17 @@ def stale_pages(site) -> list[tuple[str, str]]:
         )
     ]
     # Only the stale are opened, to see whether a site finds them by path.
-    found = [
-        (not keeps_ids(brain._unrestrictedGetObject()), brain.getPath(), brain.UID)
+    return sorted(
+        (
+            (
+                not keeps_ids(brain._unrestrictedGetObject()),
+                brain.getPath().count("/"),
+                brain.getPath(),
+            ),
+            brain.UID,
+        )
         for brain in stale
-    ]
-    found.sort(key=lambda item: (item[0], item[1].count("/"), item[1]))
-    return [(path, uid) for _, path, uid in found]
+    )
 
 
 def still_stale(site, uid: str) -> bool:
@@ -443,6 +443,8 @@ def batch(
     seconds: float = BATCH_SECONDS,
     pages: list[tuple[str, str]] | None = None,
     rescan: bool = True,
+    after: tuple[bool, int, str] | None = None,
+    passed_on: int | None = None,
 ) -> dict:
     """One batch: `{"translated": [paths], "remaining": [paths], "left":
     [(path, uid)]}`, with `"failed": [paths]` when a page's translation
@@ -455,9 +457,16 @@ def batch(
     Without `pages` it scans for the stale pages (stale_pages), and when done
     shows the languages that are ready; with them (path, uid), a list a scan
     made earlier, it takes them in order, each only if it is still stale
-    (still_stale). `left` is what the batch didn't reach. `remaining` is a
-    scan made again after the batch, with `rescan`; otherwise, `left`'s
-    paths."""
+    (still_stale). It translates one page at least, however long finding
+    them took. `left` is what the batch didn't reach. `remaining` is a scan
+    made again after the batch, with `rescan`; otherwise, `left`'s paths.
+    `"unchanged": [paths]` are pages a scan found for which nothing was
+    written.
+
+    A chain's scan (chain.py) goes on after a position in the order
+    (`after`: _stale), and `"after"` in its outcome is the position of the
+    last of the `passed_on` pages the next batches take, when `left` has more:
+    where the scan after them goes on."""
     lease = Lease(site_path)
     if not lease.acquire():
         return {"busy": True}
@@ -470,11 +479,17 @@ def batch(
         )
         # Finding them reads every source page, which can take longer than
         # a batch: its time is for translating, and starts after.
-        stale = (
-            in_site(site_path, stale_pages, commit=False)
-            if scanned
-            else [tuple(page) for page in pages]
-        )
+        positions: list[tuple[bool, int, str]] = []
+        if scanned:
+            found = [
+                (position, uid)
+                for position, uid in in_site(site_path, _stale, commit=False)
+                if after is None or position > tuple(after)
+            ]
+            positions = [position for position, _ in found]
+            stale = [(position[2], uid) for position, uid in found]
+        else:
+            stale = [tuple(page) for page in pages]
         deadline = time.monotonic() + seconds
         results: dict[str, list[str]] = {
             "translated": [],
@@ -484,7 +499,7 @@ def batch(
         }
         reached = 0
         for path, uid in stale:
-            if time.monotonic() >= deadline:
+            if reached and time.monotonic() >= deadline:
                 break
             reached += 1
             results[_one_page(site_path, path, uid, check=not scanned)].append(path)
@@ -508,6 +523,10 @@ def batch(
             outcome["conflicted"] = conflicted
         if failed:
             outcome["failed"] = failed
+        if scanned and results["passed"]:
+            outcome["unchanged"] = results["passed"]
+        if scanned and passed_on is not None and len(left) > passed_on:
+            outcome["after"] = positions[reached + passed_on - 1]
         outcome.update({key: paths for key, paths in orphans.items() if paths})
         return outcome
     finally:
