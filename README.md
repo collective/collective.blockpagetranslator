@@ -215,9 +215,9 @@ Translation happens in the web servers, with no background queue:
 
 On a host that suspends web servers its proxy sees no requests for, work in
 a background thread is invisible, and with several servers the host may stop
-any one whose load is low. So each batch is a request: the server doing a
-batch always has one open, and the chain goes on from whichever server did the
-last batch, whatever happens to the one that sent it.
+any one whose load is low. So each batch is a request, and the chain goes on
+from whichever server did the last batch, whatever happens to the one that
+sent it.
 
 A batch's response sends a space every ten seconds while the batch runs (a
 proxy closes a request that sends nothing for a while), then the batch's
@@ -236,8 +236,15 @@ when a web server starts (for every site), when a save's translation isn't
 done in its time, and from a shell once a script (an import) has changed the
 site: `python -m collective.blockpagetranslator.chain <site path>`, with the
 same settings in its environment. A chain ends when no page is stale, or when
-a batch makes no progress (what is left is logged). If a batch dies (a
-restart), its claim expires, and the next start goes on.
+a batch makes no progress (what is left is logged).
+
+An open request doesn't stop a host from suspending a server it has too many
+of, so a chain can be interrupted: its batch dies, or the next request fails.
+Every running server looks for that every 15 minutes, and starts the chain
+again once the claim has been abandoned, or the next batch due, for five
+minutes. Looking is a small read of the database, with no request: it neither
+wakes a suspended server nor keeps one up, so where every server is suspended,
+the chain goes on once one has been up for 15 minutes.
 
 ### Keeping the web server up while a script holds the site
 
