@@ -1,0 +1,1 @@
+A sweep's chain goes through every stale page, whatever fails on the way: it used to stop when a batch translated nothing, so one page that failed after taking all of its batch's time left every page behind it untranslated. It goes through those still stale again for as long as that translates something. Its log says that a site is busy, where it said that nothing was left.

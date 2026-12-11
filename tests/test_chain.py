@@ -15,6 +15,7 @@ from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
 from Products.CMFPlone.factory import addPloneSite
+from zope.annotation.interfaces import IAnnotations
 from zope.interface import alsoProvides
 from zope.interface import noLongerProvides
 
@@ -309,14 +310,14 @@ def test_a_chain_passes_on_a_slice_of_what_is_left_and_scans_when_it_runs_out(
 
     monkeypatch.setattr(sweep, "translate_page", slow)
     scans = []
-    stale = sweep.stale_pages
+    stale = sweep._stale
 
     def counted(site):
         found = stale(site)
         scans.append(len(found))
         return found
 
-    monkeypatch.setattr(sweep, "stale_pages", counted)
+    monkeypatch.setattr(sweep, "_stale", counted)
 
     chain.start("/" + portal.getId())
 
@@ -442,12 +443,12 @@ def test_a_chain_whose_next_request_failed_goes_on(server, soon, monkeypatch):
     send = chain.send
     failing = []
 
-    def fails_once(site_path, pages=None):
+    def fails_once(site_path, step=None):
         # The first batch was this test's own request: this is the second's.
         if not failing:
             failing.append(site_path)
             return
-        send(site_path, pages)
+        send(site_path, step)
 
     monkeypatch.setattr(chain, "send", fails_once)
     started = []
@@ -508,3 +509,107 @@ def test_the_watch_goes_on_after_a_round_that_fails(soon, monkeypatch):
     chain.on_server_start(None)
 
     assert until(lambda: len(rounds) >= 4, 10)
+
+
+def slow_and_failing(monkeypatch, portal, broken: list[str], fails=None):
+    """One page a batch; those in `broken` raise, as often as `fails` says
+    (None: always)."""
+    uids = {portal["en"][page].UID() for page in broken}
+    translate_page = sweep.translate_page
+    tried = []
+
+    def one(site_path, uid, *args, **kwargs):
+        time.sleep(0.3)
+        tried.append(uid)
+        if uid in uids and (fails is None or tried.count(uid) <= fails):
+            raise TimeoutError("Read timed out")
+        return translate_page(site_path, uid, *args, **kwargs)
+
+    monkeypatch.setattr(sweep, "BATCH_SECONDS", 0.2)
+    monkeypatch.setattr(sweep, "translate_page", one)
+    return tried
+
+
+def ended(portal, quiet: float = 3.0, seconds: float = 90.0) -> None:
+    """Wait until the site's chain has ended: no claim and no batch due, for
+    `quiet` seconds."""
+    site_path = "/" + portal.getId()
+
+    def idle(site) -> bool:
+        annotations = IAnnotations(site)
+        return sweep.CLAIM not in annotations and chain.DUE not in annotations
+
+    deadline = time.monotonic() + seconds
+    since = None
+    while time.monotonic() < deadline:
+        if not in_its_thread(lambda: in_site(site_path, idle, commit=False)):
+            since = None
+        elif since is None:
+            since = time.monotonic()
+        elif time.monotonic() - since > quiet:
+            return
+        time.sleep(0.2)
+    raise AssertionError("the chain didn't end")
+
+
+def test_a_page_that_fails_first_and_slowly_does_not_stop_the_others(
+    server, monkeypatch
+):
+    """The first page of the list takes all of its batch's time and fails:
+    the pages the batch didn't reach are translated all the same."""
+    portal = server["portal"]
+    broken, *fine = stale_pages(portal, ["A broken", "B fine", "C fine"])
+    tried = slow_and_failing(monkeypatch, portal, [broken])
+
+    chain.start("/" + portal.getId())
+    ended(portal)
+
+    assert all(has_french(portal, page) for page in fine)
+    assert not has_french(portal, broken)
+    # Once more after a pass that translated something, then left.
+    assert tried.count(portal["en"][broken].UID()) == 2
+
+
+def test_a_page_that_failed_for_a_while_is_translated_in_the_next_pass(
+    server, monkeypatch
+):
+    portal = server["portal"]
+    pages = stale_pages(portal, ["A slow index", "B fine"])
+    slow_and_failing(monkeypatch, portal, pages[:1], fails=1)
+
+    chain.start("/" + portal.getId())
+    ended(portal)
+
+    assert all(has_french(portal, page) for page in pages)
+
+
+def test_more_failing_pages_than_a_chain_passes_on_do_not_hide_the_rest(
+    server, monkeypatch
+):
+    """A batch passes on only the next SLICE pages: once they are done, the
+    next scan goes on after them, not at the start again, where the pages
+    that failed still are."""
+    monkeypatch.setattr(chain, "SLICE", 1)
+    portal = server["portal"]
+    *broken, fine = stale_pages(portal, ["A no", "B no", "C no", "D no", "E fine"])
+    tried = slow_and_failing(monkeypatch, portal, broken)
+
+    chain.start("/" + portal.getId())
+    ended(portal)
+
+    assert has_french(portal, fine)
+    assert {tried.count(portal["en"][page].UID()) for page in broken} == {2}
+
+
+def test_the_log_says_a_site_is_busy_not_that_nothing_is_left(server, caplog):
+    portal = server["portal"]
+    stale_pages(portal, ["Waiting"])
+    caplog.set_level("INFO")
+    lease = sweep.Lease("/" + portal.getId())
+    assert lease.acquire()
+    try:
+        chain.send("/" + portal.getId())
+    finally:
+        lease.release()
+    assert "another batch is running" in caplog.text
+    assert "0 remaining" not in caplog.text

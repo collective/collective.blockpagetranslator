@@ -1,0 +1,1 @@
+The keep-alive request (`BLOCKPAGETRANSLATOR_KEEPALIVE_URL`, `_HEADERS`, `_SECONDS`) is removed: a host with a server too many suspends one whatever requests it gets. The sweep's chain goes on from another server instead.

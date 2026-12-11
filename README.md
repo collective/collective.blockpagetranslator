@@ -222,7 +222,8 @@ sent it.
 A batch's response sends a space every ten seconds while the batch runs (a
 proxy closes a request that sends nothing for a while), then the batch's
 outcome as JSON. The next batch gets the next 50 of the stale pages the last
-scan found, so it needn't scan; once they are done, the next batch scans again.
+scan found, so it needn't scan; once they are done, the next batch scans and
+goes on after them.
 
 - `BLOCKPAGETRANSLATOR_CHAIN_URL`: the site's address through the proxy,
   without the site's path (`http://app.internal`). Unset: no chain, and
@@ -235,8 +236,12 @@ release, an import and every zconsole script start Zope too. A chain starts
 when a web server starts (for every site), when a save's translation isn't
 done in its time, and from a shell once a script (an import) has changed the
 site: `python -m collective.blockpagetranslator.chain <site path>`, with the
-same settings in its environment. A chain ends when no page is stale, or when
-a batch makes no progress (what is left is logged).
+same settings in its environment.
+
+A chain goes through every stale page, and again through those still stale
+for as long as a pass translates something. So a page that fails (logged with
+its error) doesn't keep the others from being translated, gets another try
+after a passing error, and isn't tried for ever.
 
 An open request doesn't stop a host from suspending a server it has too many
 of, so a chain can be interrupted: its batch dies, or the next request fails.
@@ -246,24 +251,7 @@ minutes. Looking is a small read of the database, with no request: it neither
 wakes a suspended server nor keeps one up, so where every server is suspended,
 the chain goes on once one has been up for 15 minutes.
 
-### Keeping the web server up while a script holds the site
-
-A script that holds the site's claim (`translate-pages`, an import) runs
-outside any request. While it does, the server can request a URL of your
-choosing every so often, which the host counts as traffic:
-
-- `BLOCKPAGETRANSLATOR_KEEPALIVE_URL`: the URL to request (http or https).
-  Unset: nothing is requested.
-- `BLOCKPAGETRANSLATOR_KEEPALIVE_HEADERS`: headers to send, as a JSON object,
-  for example to reach this very server where several serve the site behind
-  one address: `{"x-instance-id": "server-2"}`.
-- `BLOCKPAGETRANSLATOR_KEEPALIVE_SECONDS`: how often, 60 by default.
-
-The URL must go through whatever counts the traffic: a request a server sends
-to itself directly is not seen by a load balancer in front of it. A host that
-stops any server with low load, whatever its traffic, can still stop it. A
-setting that can't be used fails when the claim is taken; a request that
-fails is logged as an error, and the work goes on.
+### One writer at a time
 
 Writes happen one at a time on purpose: every page's write touches the
 catalog's shared indexes, so writers side by side conflict. A write that meets
