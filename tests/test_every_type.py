@@ -13,6 +13,7 @@ A link's address isn't words: it is copied, and a link to an item in the
 default language goes to that item's translation.
 """
 
+from AccessControl import Unauthorized
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.setuphandlers import BEHAVIOR
@@ -208,3 +209,34 @@ def test_the_upgrade_gives_a_translatable_type_the_record(portal, videos):
     assert BEHAVIOR in fti.behaviors
     translate.translate_item(videos, stub)
     assert fr(videos).title == "FR Videos"
+
+
+@pytest.fixture
+def folders_not_addable(portal):
+    """As on a site made for Volto (plone.volto): nobody may add a Folder
+    anywhere, and an import made those the site has."""
+    folders = api.portal.get_tool("portal_types")["Folder"]
+    folders.global_allow = False
+    assert "Folder" not in [fti.getId() for fti in portal["fr"].allowedContentTypes()]
+
+
+def test_a_type_nobody_may_add_is_translated_all_the_same(
+    folders_not_addable, publications, videos, report
+):
+    """An item of it is in the default language, so each language has it, and
+    what is in it."""
+    translate.translate_item(report, stub)
+    assert fr(videos).portal_type == "Folder"
+    assert fr(report).aq_parent == fr(videos)
+    assert fr(videos).aq_parent == fr(publications)
+
+
+def test_a_type_the_user_may_not_add_is_refused(
+    folders_not_addable, portal, publications
+):
+    """Only the types on offer are left aside, not who may add what."""
+    translate.translate_item(publications, stub)
+    portal.manage_permission("plone.app.contenttypes: Add Folder", [], acquire=0)
+    other = folder(portal["en"], "other", "Other")
+    with pytest.raises(Unauthorized):
+        translate.translate_item(other, stub)

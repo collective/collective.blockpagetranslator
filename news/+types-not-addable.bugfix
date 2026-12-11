@@ -1,0 +1,1 @@
+An item of a type nobody may add, as a Folder an import made on a site where plone.volto turns the type off, is translated, and so is everything in it: plone.app.multilingual refused its translation, as it refuses an editor adding one.
