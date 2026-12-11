@@ -14,4 +14,12 @@
       name="SearchableText"
       />
 
+  <!-- In place of plone.app.multilingual's: a translation is made of an item
+       of any type, whether or not one may be added (factory.py). -->
+  <adapter
+      factory=".factory.TranslationFactory"
+      provides="plone.app.multilingual.interfaces.ITranslationFactory"
+      for="plone.app.multilingual.interfaces.ITranslatable"
+      />
+
 </configure>

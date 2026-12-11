@@ -70,7 +70,8 @@ this translates whole pages, and keeps them translated.
   language shares. A folder's translation is made before anything in it, so
   /en/publications/videos/talk's French is in /fr/publications/videos'
   translation, not a level up; a translation found a level up is moved into
-  it. A link's address is copied, a link to an item in the default language
+  it. An item of a type nobody may add (a Folder on a site made for Volto,
+  which an import put there) is translated too. A link's address is copied, a link to an item in the default language
   switched to that item's translation.
 - **Files and images are translated too.** A File or Image has no blocks:
   its title and description are translated, and its file is its source's,
