@@ -19,6 +19,7 @@ from zope.annotation.interfaces import IAnnotations
 from zope.interface import alsoProvides
 from zope.interface import noLongerProvides
 
+import building
 import json
 import pytest
 import requests
@@ -223,7 +224,8 @@ def test_sites_kept_in_folders_get_a_chain_too(multilingual_functional):
     # A plain site: the layer's request asks plone.app.multilingual to set up
     # every site whose languages change.
     noLongerProvides(app.REQUEST, IPloneAppMultilingualInstalled)
-    addPloneSite(app["slot"]["mnt"], "nested")
+    with building.a_site():
+        addPloneSite(app["slot"]["mnt"], "nested")
     transaction.commit()
 
     found = chain._sites()

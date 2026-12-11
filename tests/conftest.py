@@ -11,8 +11,16 @@ from plone.testing.zope import WSGI_SERVER_FIXTURE
 from pytest_plone import fixtures_factory
 from zope.configuration import xmlconfig
 
+import building
 
-class Layer(PloneSandboxLayer):
+
+class SiteLayer(PloneSandboxLayer):
+    def setUp(self):
+        with building.a_site():
+            super().setUp()
+
+
+class Layer(SiteLayer):
     defaultBases = (PLONE_APP_CONTENTTYPES_FIXTURE,)
 
     def setUpZope(self, app, configurationContext):
@@ -37,7 +45,7 @@ class Layer(PloneSandboxLayer):
 FIXTURE = Layer()
 
 
-class MultilingualLayer(PloneSandboxLayer):
+class MultilingualLayer(SiteLayer):
     """The site in English and French, with plone.app.multilingual's setup."""
 
     defaultBases = (FIXTURE,)
