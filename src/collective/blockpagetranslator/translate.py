@@ -60,6 +60,7 @@ folder that keeps ids (ids.py) keep them.
 from Acquisition import aq_chain
 from Acquisition import aq_inner
 from Acquisition import aq_parent
+from collective.blockpagetranslator import links
 from collective.blockpagetranslator import related
 from collective.blockpagetranslator import block_html
 from collective.blockpagetranslator.behaviors import FIELD
@@ -710,14 +711,22 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
 
 def mark_current(source, language: str) -> bool:
     """Date `source`'s machine translation into `language` now, when writing
-    it would change nothing (its source saved with no change to translate): a
-    translation older than its source is stale (sweep.stale_pages), so it
-    would be found stale for ever. False for none, a person's, or one already
-    newer than its source."""
+    it would change nothing (its source saved with no change to translate, or
+    an item it links to translated with its link already right): a
+    translation older than either is stale (sweep.stale_pages), so it would
+    be found stale for ever. False for none, a person's, or one already
+    newer than both."""
     translation = translation_of(source, language)
     if translation is None or made_by_hand(translation):
         return False
-    if translation.modified() > source.modified():
+    # Current: newer than its source, and than the newest translation of an
+    # item it links to (links.py), which the sweep also looks at it for.
+    default = api.portal.get_registry_record("plone.default_language")
+    linked = links.translated_since_for(
+        api.portal.get(), source, default, [language]
+    ).get(language)
+    newest = source.modified() if linked is None else max(source.modified(), linked)
+    if translation.modified() > newest:
         return False
     shared = _share_file(source, translation)
     shared = _copy_fields(source, translation, language) or shared
