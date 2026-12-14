@@ -73,6 +73,10 @@ GOOGLE_MAX_CHARACTERS = 5000
 GOOGLE_ATTEMPTS = 4
 GOOGLE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 GOOGLE_TIMEOUT_SECONDS = 30
+# A site's language that Google knows by another code: Plone's zh-hk is
+# Traditional Chinese, which Google's v2 names zh-TW
+# (https://cloud.google.com/translate/docs/languages).
+GOOGLE_LANGUAGE_CODES = {"zh-hk": "zh-TW"}
 
 
 def wait(seconds: float) -> None:
@@ -169,6 +173,8 @@ def google(htmls: list[str], source: str, target: str, *, key: str) -> list[str]
     """Google Cloud Translation Basic (v2), with HTML: markup, `translate="no"`
     and attributes are Google's to keep. `key` is the site's
     (settings.translator)."""
+    source = GOOGLE_LANGUAGE_CODES.get(source, source)
+    target = GOOGLE_LANGUAGE_CODES.get(target, target)
     out: list[str] = []
     for texts in _requests(htmls):
         out += _google_request(texts, source, target, key)

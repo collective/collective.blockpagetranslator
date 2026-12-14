@@ -44,6 +44,16 @@ def test_every_text_is_sent_as_html_with_the_languages_and_the_key(google):
     assert KEY not in request["path"]
 
 
+def test_traditional_chinese_for_hong_kong_is_asked_for_as_google_names_it(google):
+    """Plone's zh-hk has no code of its own at Google: its Traditional
+    Chinese is zh-TW (cloud.google.com/translate/docs/languages)."""
+    out = translators.google(["<p>One</p>"], "en", "zh-hk", key=KEY)
+
+    assert out == ["<p>zh-TW:One</p>"]
+    (request,) = google.requests
+    assert request["body"]["target"] == "zh-TW"
+
+
 def test_the_endpoint_can_be_set_for_a_process(monkeypatch):
     """So a Plone a CI starts can use the fake (fake_google.py)."""
     with FakeGoogle() as fake:
