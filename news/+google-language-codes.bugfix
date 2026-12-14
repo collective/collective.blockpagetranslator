@@ -1,0 +1,1 @@
+Google is asked for Traditional Chinese as zh-TW when a site's language is zh-hk, which Google's translation API has no code for.
