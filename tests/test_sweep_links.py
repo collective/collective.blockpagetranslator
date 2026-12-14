@@ -30,9 +30,18 @@ def linking(uid: str) -> dict:
         },
         "text": {
             "@type": "slate",
-            "value": [{"type": "p", "children": [
-                {"type": "link", "data": {"url": f"resolveuid/{uid}"}, "children": [{"text": "More"}]},
-            ]}],
+            "value": [
+                {
+                    "type": "p",
+                    "children": [
+                        {
+                            "type": "link",
+                            "data": {"url": f"resolveuid/{uid}"},
+                            "children": [{"text": "More"}],
+                        },
+                    ],
+                }
+            ],
             "searchableText": (
                 '<div data-field="value" data-format="slate">'
                 '<p data-slate="0"><a data-slate="1">More</a></p></div>'
@@ -97,10 +106,14 @@ def written_before_its_link(site):
     return uid
 
 
-def test_the_sweep_switches_a_link_to_an_item_translated_later(site, written_before_its_link):
+def test_the_sweep_switches_a_link_to_an_item_translated_later(
+    site, written_before_its_link
+):
     uid = written_before_its_link
     fr_uid = translation_uid(uid, "fr")
-    assert ITranslationManager(site["en"]["report.pdf"]).get_translation("fr") is not None
+    assert (
+        ITranslationManager(site["en"]["report.pdf"]).get_translation("fr") is not None
+    )
     sweep_once(site)
     fr_about = ITranslationManager(site["en"]["about"]).get_translation("fr")
     assert links(fr_about) == [f"../resolveuid/{fr_uid}", f"resolveuid/{fr_uid}"]

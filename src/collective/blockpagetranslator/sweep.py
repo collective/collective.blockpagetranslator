@@ -267,9 +267,7 @@ def _stale_in(
     ]
 
 
-def _is_stale(
-    source, member, parent_members: dict, language: str, linked=None
-) -> bool:
+def _is_stale(source, member, parent_members: dict, language: str, linked=None) -> bool:
     """`linked`: when an item the source links to was last translated into
     `language` (links.py): a translation older than that may link to the
     item, not its translation."""

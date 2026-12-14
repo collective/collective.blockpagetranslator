@@ -33,7 +33,10 @@ def _group(relation, default: str) -> str | None:
     page, item = relation.from_object, relation.to_object
     if page is None or item is None or not ITranslatable.providedBy(item):
         return None
-    if ILanguage(page).get_language() != default or ILanguage(item).get_language() != default:
+    if (
+        ILanguage(page).get_language() != default
+        or ILanguage(item).get_language() != default
+    ):
         return None
     return ITranslationManager(item).tg
 
@@ -51,7 +54,9 @@ def _newest(site, groups_by_page: dict[str, set[str]], languages: list[str]) -> 
     newest = {}
     for uid, found in groups_by_page.items():
         for language in languages:
-            dates = [made[(group, language)] for group in found if (group, language) in made]
+            dates = [
+                made[(group, language)] for group in found if (group, language) in made
+            ]
             if dates:
                 newest.setdefault(uid, {})[language] = max(dates)
     return newest
@@ -61,7 +66,9 @@ def translated_since(site, default: str, languages: list[str]) -> dict:
     """{source uid: {language: when an item it links to was last translated
     into that language}}, for every source on the site that links to one."""
     groups_by_page: dict[str, set[str]] = {}
-    for relation in getUtility(ICatalog).findRelations({"from_attribute": "isReferencing"}):
+    for relation in getUtility(ICatalog).findRelations({
+        "from_attribute": "isReferencing"
+    }):
         group = _group(relation, default)
         if group is not None:
             groups_by_page.setdefault(IUUID(relation.from_object), set()).add(group)
