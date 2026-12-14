@@ -38,12 +38,6 @@
       for="plone.app.multilingual.events.ITranslationRegisteredEvent"
       handler=".related.on_registration"
       />
-  <!-- An item translated after a page linking to it: the translations
-       linking to its source link to it (links.py). -->
-  <subscriber
-      for="plone.app.multilingual.events.ITranslationRegisteredEvent"
-      handler=".links.on_registration"
-      />
 
   <!-- The sweep, as a chain of requests (chain.py): started for every site
        when the web server starts (only where its settings are), each batch a
@@ -138,15 +132,6 @@
       source="1006"
       destination="1007"
       handler=".setuphandlers.translate_every_type"
-      />
-
-  <genericsetup:upgradeStep
-      title="A translation's links go to the items' translations"
-      description="Every machine translation's links are switched to the linked items' translations in its language: those written before the items were translated (files and images, until 1006) linked to the default language's"
-      profile="collective.blockpagetranslator:default"
-      source="1007"
-      destination="1008"
-      handler=".setuphandlers.relink_translations"
       />
 
 </configure>

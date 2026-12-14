@@ -5,7 +5,6 @@ and machine translation writes the record into it."""
 
 from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import languages
-from collective.blockpagetranslator import links
 from collective.blockpagetranslator.settings import TRANSLATED_IDS
 from collections.abc import Callable
 from plone import api
@@ -146,12 +145,3 @@ def translate_every_type(context) -> None:
     behavior (add_record_behavior), so folders and links are translated as
     pages are, and each language has the same structure."""
     add_record_behavior(context)
-
-
-def relink_translations(context) -> None:
-    """The 1007 → 1008 upgrade: every machine translation's links switched
-    to the linked items' translations (links.relink_all). One written before
-    the items it links to were translated (files and images, before 1006)
-    linked to the default language's, and the sweep, finding its source
-    unchanged, never wrote it again."""
-    links.relink_all(api.portal.get())

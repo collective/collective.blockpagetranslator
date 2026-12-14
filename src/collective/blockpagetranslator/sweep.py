@@ -20,6 +20,7 @@ shell, for a new language.
 """
 
 from collective.blockpagetranslator import follow
+from collective.blockpagetranslator import links
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator import languages
 from collective.blockpagetranslator.ids import keeps_ids
@@ -241,7 +242,11 @@ def _misplaced(member, parent_members: dict, language: str) -> bool:
 
 
 def _stale_in(
-    source, members: dict, languages: list[str], parent_members: dict | None = None
+    source,
+    members: dict,
+    languages: list[str],
+    parent_members: dict | None = None,
+    linked: dict | None = None,
 ) -> list[str]:
     """The machine languages `source` (a brain) is stale in: no member of its
     group in the language, or a machine translation older than its source
@@ -252,15 +257,28 @@ def _stale_in(
     return [
         language
         for language in languages
-        if _is_stale(source, members.get(language), parent_members or {}, language)
+        if _is_stale(
+            source,
+            members.get(language),
+            parent_members or {},
+            language,
+            (linked or {}).get(language),
+        )
     ]
 
 
-def _is_stale(source, member, parent_members: dict, language: str) -> bool:
+def _is_stale(
+    source, member, parent_members: dict, language: str, linked=None
+) -> bool:
+    """`linked`: when an item the source links to was last translated into
+    `language` (links.py): a translation older than that may link to the
+    item, not its translation."""
     if member is None:
         return True
-    changed = member.modified < source.modified or _misplaced(
-        member, parent_members, language
+    changed = (
+        member.modified < source.modified
+        or (linked is not None and member.modified < linked)
+        or _misplaced(member, parent_members, language)
     )
     return changed and not translate.made_by_hand(member._unrestrictedGetObject())
 
@@ -283,7 +301,10 @@ def stale_languages(site, page) -> list[str]:
     uid = IUUID(page)
     [brain] = site.portal_catalog.unrestrictedSearchResults(UID=uid)
     members = _translations(site, [brain.TranslationGroup], languages)
-    return _stale_in(brain, members.get(brain.TranslationGroup, {}), languages)
+    linked = links.translated_since_for(site, page, default, languages)
+    return _stale_in(
+        brain, members.get(brain.TranslationGroup, {}), languages, linked=linked
+    )
 
 
 def why_stale(site, path: str) -> dict[str, str]:
@@ -313,10 +334,11 @@ def why_stale(site, path: str) -> dict[str, str]:
         if parent_group
         else {}
     )
+    linked = links.translated_since_for(site, page, default, languages)
     reasons = {}
     for language in languages:
         member = members.get(language)
-        if not _is_stale(brain, member, parent_members, language):
+        if not _is_stale(brain, member, parent_members, language, linked.get(language)):
             continue
         if member is None:
             reasons[language] = "no translation"
@@ -328,6 +350,8 @@ def why_stale(site, path: str) -> dict[str, str]:
             why.append(
                 "older than its source" + (", with nothing to write" if nothing else "")
             )
+        if language in linked and member.modified < linked[language]:
+            why.append("older than an item it links to's translation")
         if _misplaced(member, parent_members, language):
             why.append(
                 f"at {member.getPath()}, not in its folder's translation "
@@ -347,7 +371,8 @@ def _stale(site) -> list[tuple[tuple[bool, int, str], str]]:
     update, found by search: by the catalog's translation groups and modified
     dates, no translation built. A source is stale in a machine language when
     its translation group has no member in it, or that machine translation is
-    older than its source.
+    older than its source, or than the newest translation of an item its
+    source links to (links.py: writing it now may switch the link).
 
     First the items a site finds by path (in a folder that keeps its
     translations' ids: its templates, which every page draws its layout from),
@@ -371,6 +396,8 @@ def _stale(site) -> list[tuple[tuple[bool, int, str], str]]:
     members = _translations(site, groups, languages)
     groups_by_path = {brain.getPath(): brain.TranslationGroup for brain in sources}
 
+    linked = links.translated_since(site, default, languages)
+
     def parent_members(brain) -> dict:
         group = groups_by_path.get(brain.getPath().rsplit("/", 1)[0])
         return members.get(group, {}) if group else {}
@@ -386,6 +413,7 @@ def _stale(site) -> list[tuple[tuple[bool, int, str], str]]:
                 members.get(brain.TranslationGroup, {}),
                 languages,
                 parent_members(brain),
+                linked.get(brain.UID),
             )
         )
     ]
