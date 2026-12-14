@@ -3,6 +3,7 @@ language, so a page can link to a translation before it exists; and a
 translation's links are switched to the pages' translations when it is
 written."""
 
+from collective.blockpagetranslator import links as relinking
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.uids import translation_uid
 from plone import api
@@ -11,7 +12,9 @@ from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
 from plone.app.uuid.utils import uuidToObject
+from zope.event import notify
 from zope.interface import alsoProvides
+from zope.lifecycleevent import ObjectModifiedEvent
 
 import pytest
 import translated
@@ -206,3 +209,73 @@ def test_a_rerun_after_switching_sends_nothing_and_flags_nothing(portal):
     fr_about = ITranslationManager(about).get_translation("fr")
     assert sent == []
     assert translated.block(fr_about, "card")["title"] == "FR About"
+
+
+def test_a_link_to_an_item_that_becomes_a_source_later_follows_its_translation(portal):
+    # A file outside the language folders when the page is translated is no
+    # source: the link is kept. Moved into the default language and
+    # translated later, the page's translation links to its translation: the
+    # page itself never changed, so the sweep never writes it again (staging,
+    # 2026-12-14: a translated page's PDF links all still to the English).
+    file_ = api.content.create(portal, "File", id="report.pdf")
+    uid = api.content.get_uuid(file_)
+    about = page(portal, "about", linking("About", uid))
+    # An editor's save records the page's links (plone.app.linkintegrity).
+    notify(ObjectModifiedEvent(about))
+    translate.translate_item(about, Stub())
+    fr_about = ITranslationManager(about).get_translation("fr")
+    assert links(fr_about)[0] == f"../resolveuid/{uid}"
+    moved = api.content.move(file_, portal["en"])
+    moved.language = "en"
+    moved.reindexObject()
+    translate.translate_item(moved, Stub())
+    fr_uid = translation_uid(uid, "fr")
+    assert uuidToObject(fr_uid) == ITranslationManager(moved).get_translation("fr")
+    assert links(fr_about) == [
+        f"../resolveuid/{fr_uid}",
+        f"../resolveuid/{fr_uid}",
+        f"resolveuid/{fr_uid}",
+    ]
+
+
+def _written_before_its_links(portal):
+    """A page translated while the file it links to was no source, the file
+    then translated as a site upgraded to 1006 did: no registration put the
+    page's link right."""
+    file_ = api.content.create(portal, "File", id="report.pdf")
+    uid = api.content.get_uuid(file_)
+    about = page(portal, "about", linking("About", uid))
+    translate.translate_item(about, Stub())
+    moved = api.content.move(file_, portal["en"])
+    moved.language = "en"
+    moved.reindexObject()
+    translate.translate_item(moved, Stub())
+    fr_about = ITranslationManager(about).get_translation("fr")
+    assert links(fr_about)[0] == f"../resolveuid/{uid}"
+    return fr_about, translation_uid(uid, "fr")
+
+
+def test_every_translation_s_links_are_switched_once(portal):
+    fr_about, fr_uid = _written_before_its_links(portal)
+    assert relinking.relink_all(portal) == ["/fr/about"]
+    assert links(fr_about) == [
+        f"../resolveuid/{fr_uid}",
+        f"../resolveuid/{fr_uid}",
+        f"resolveuid/{fr_uid}",
+    ]
+    assert relinking.relink_all(portal) == []
+
+
+def test_a_person_s_block_keeps_its_links(portal):
+    fr_about, fr_uid = _written_before_its_links(portal)
+    text_id = next(k for k, b in fr_about.blocks.items() if b.get("@canonical") == "text")
+    blocks = dict(fr_about.blocks)
+    blocks[text_id] = {
+        **blocks[text_id],
+        "@translation": {**blocks[text_id]["@translation"], "by": "manual"},
+    }
+    fr_about.blocks = blocks
+    relinking.relink_all(portal)
+    old = links(fr_about)
+    assert old[:2] == [f"../resolveuid/{fr_uid}", f"../resolveuid/{fr_uid}"]
+    assert old[2] != f"resolveuid/{fr_uid}"

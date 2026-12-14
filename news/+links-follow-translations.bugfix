@@ -1,0 +1,1 @@
+A translation's links go to the linked items' translations even when an item is translated after the page linking to it: its translation switches the links when it is registered, and upgrade 1008 switches every machine translation's links once. Translations written before files and images were translated (1006) kept links to the default language's files. @djay
