@@ -1,0 +1,1 @@
+A server's watch starts a chain wherever pages are stale and no chain is on them: what a script (an import) changed is translated without starting a chain by hand, and a page that failed is tried again each round. It only went on with a chain that had been interrupted, so a script's changes stayed untranslated until a server started or a page was saved.
