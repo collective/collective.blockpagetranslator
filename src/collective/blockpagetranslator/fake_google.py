@@ -21,11 +21,15 @@ from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
 
 import json
+import re
 import sys
 import threading
 
 
 PATH = "/language/translate/v2"
+# A model as Google takes it: its path names a project (any id; "-" is
+# refused, as Google refused it, with 400 Invalid Value).
+MODEL = re.compile(r"projects/[a-z0-9][a-z0-9-]*/locations/[a-z0-9-]+/models/.+")
 
 
 class FakeGoogle:
@@ -65,6 +69,8 @@ class FakeGoogle:
         with self.lock:
             if self.replies:
                 return self.replies.pop(0)
+        if "model" in body and not MODEL.fullmatch(body["model"]):
+            return 400, {"error": {"code": 400, "message": "Invalid Value"}}
         return 200, {
             "data": {
                 "translations": [

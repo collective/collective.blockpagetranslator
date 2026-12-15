@@ -78,8 +78,9 @@ GOOGLE_TIMEOUT_SECONDS = 30
 # (https://cloud.google.com/translate/docs/languages).
 GOOGLE_LANGUAGE_CODES = {"zh-hk": "zh-TW"}
 # Google's Translation LLM, through the same v2 call: the model named in the
-# body. Google ignores the project in its path and bills the key's project.
-GOOGLE_LLM_MODEL = "projects/-/locations/us-central1/models/general/translation-llm"
+# body. Google bills the key's project whatever project the path names, but
+# the path must name one: "-" is refused (400 Invalid Value).
+GOOGLE_LLM_MODEL = "projects/any/locations/us-central1/models/general/translation-llm"
 
 
 def wait(seconds: float) -> None:
