@@ -122,6 +122,38 @@ def test_a_rate_limit_or_server_error_is_tried_again_after_a_wait(google):
     assert google.waits[0] < google.waits[1]
 
 
+def _forbidden(reason: str, message: str) -> dict:
+    """A 403 as Google's v2 writes it: the reason says which kind."""
+    return {
+        "error": {
+            "code": 403,
+            "message": message,
+            "errors": [{"message": message, "domain": "usageLimits", "reason": reason}],
+        }
+    }
+
+
+def test_a_rate_limit_google_answers_as_403_is_tried_again_after_a_wait(google):
+    # Google's v2 answers a per-user or per-minute limit with 403, not 429.
+    google.reply(403, _forbidden("userRateLimitExceeded", "User Rate Limit Exceeded"))
+    google.reply(403, _forbidden("rateLimitExceeded", "Rate Limit Exceeded"))
+
+    out = translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert out == ["<p>fr:One</p>"]
+    assert len(google.requests) == 3
+    assert len(google.waits) == 2
+
+
+def test_another_403_raises_at_once(google):
+    google.reply(403, _forbidden("forbidden", "Requests from this API are blocked."))
+
+    with pytest.raises(translators.TranslatorError, match="403 Requests from this API"):
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert len(google.requests) == 1
+
+
 def test_one_that_keeps_failing_raises_after_the_last_attempt(google):
     for _ in range(translators.GOOGLE_ATTEMPTS):
         google.error(503, "Service Unavailable")

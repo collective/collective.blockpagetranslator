@@ -72,6 +72,9 @@ GOOGLE_MAX_CHARACTERS = 5000
 # Tries per request; a rate limit or a server error waits and tries again.
 GOOGLE_ATTEMPTS = 4
 GOOGLE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+# Google's v2 answers a rate limit with 403 too, its reason saying so; any
+# other 403 (a blocked or restricted key) is refused at once.
+GOOGLE_RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 GOOGLE_TIMEOUT_SECONDS = 30
 # A site's language that Google knows by another code: Plone's zh-hk is
 # Traditional Chinese, which Google's v2 names zh-TW
@@ -105,12 +108,20 @@ def _requests(htmls: list[str]) -> list[list[str]]:
     return groups
 
 
-def _error_message(error: urllib.error.HTTPError) -> str:
-    """Google's message for an error answer, or its status's reason."""
+def _error_details(error: urllib.error.HTTPError) -> tuple[str, set[str]]:
+    """Google's message for an error answer (or its status's reason), and
+    the reasons it gives."""
     try:
-        return json.loads(error.read())["error"]["message"]
+        answer = json.loads(error.read())["error"]
+        message = answer["message"]
     except (ValueError, KeyError, TypeError):
-        return str(error.reason)
+        return str(error.reason), set()
+    reasons = {
+        item["reason"]
+        for item in answer.get("errors", [])
+        if isinstance(item, dict) and "reason" in item
+    }
+    return message, reasons
 
 
 def _google_request(
@@ -144,8 +155,10 @@ def _google_request(
                 payload = json.load(response)
             break
         except urllib.error.HTTPError as error:
-            problem = f"{error.code} {_error_message(error)}"
-            if error.code not in GOOGLE_RETRY_STATUSES:
+            message, reasons = _error_details(error)
+            problem = f"{error.code} {message}"
+            rate_limited = error.code == 403 and reasons & GOOGLE_RATE_LIMIT_REASONS
+            if error.code not in GOOGLE_RETRY_STATUSES and not rate_limited:
                 raise TranslatorError(f"Google Translate refused: {problem}") from None
         except (urllib.error.URLError, TimeoutError) as error:
             problem = str(getattr(error, "reason", error))
