@@ -17,6 +17,7 @@ The sweep finds one with no translation, or whose title or description
 changed, as it finds a page.
 """
 
+from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator.settings import TRANSLATED_IDS
@@ -223,6 +224,69 @@ def test_a_page_s_rich_text_is_not_shared(portal, folder):
 def test_a_translated_file_has_nothing_left_to_send(report):
     translate.translate_item(report, stub)
     assert translate.plan(report, "fr").texts == []
+
+
+@pytest.fixture
+def folder_with_words(folder):
+    """A page whose blocks have words: an item in it has none, though
+    acquisition would hand it the page's."""
+    folder.blocks = {
+        "b": {
+            "@type": "card",
+            "title": "Words",
+            "searchableText": '<div data-field="title">Words</div>',
+        }
+    }
+    folder.blocks_layout = {"items": ["b"]}
+    return folder
+
+
+def test_a_file_sends_only_its_own_words(folder_with_words, report):
+    assert [key for key, _ in translate.plan(report, "fr").texts] == [
+        "@page/title",
+        "@page/description",
+    ]
+
+
+def test_an_image_sends_only_its_own_words(folder_with_words, photo):
+    assert [key for key, _ in translate.plan(photo, "fr").texts] == [
+        "@page/title",
+        "@page/description",
+    ]
+
+
+def test_a_file_in_a_translated_page_has_nothing_left_to_send(
+    folder_with_words, report
+):
+    translate.translate_item(folder_with_words, stub)
+    translate.translate_item(report, stub)
+    assert translate.plan(report, "fr").texts == []
+
+
+def test_a_file_in_a_page_whose_words_changed_has_nothing_to_send(
+    folder_with_words, report
+):
+    # Its page's words are its page's to send, not each item's in it.
+    translate.translate_item(folder_with_words, stub)
+    translate.translate_item(report, stub)
+    folder_with_words.blocks["b"]["searchableText"] = (
+        '<div data-field="title">New</div>'
+    )
+    assert translate.plan(report, "fr").texts == []
+    assert not follow.out_of_date(report, "fr")
+
+
+def test_a_page_whose_blocks_were_never_set_has_none_of_its_folder_s(
+    folder_with_words,
+):
+    # Its type has blocks, so Dexterity answers with the field's default
+    # before acquisition can hand it its folder's.
+    page = api.content.create(folder_with_words, "Document", id="new", title="New")
+    page.__dict__.pop("blocks", None)
+    page.__dict__.pop("blocks_layout", None)
+    assert "blocks" not in page.__dict__
+    assert translate.own_blocks(page) == {}
+    assert [key for key, _ in translate.plan(page, "fr").texts] == ["@page/title"]
 
 
 def test_a_changed_title_is_sent_again(report):

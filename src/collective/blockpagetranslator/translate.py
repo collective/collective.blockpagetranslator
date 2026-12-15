@@ -271,10 +271,21 @@ def _all_blocks(blocks: dict):
             yield from _all_blocks(holder["blocks"])
 
 
+def own_blocks(obj) -> dict:
+    """`obj`'s blocks: none for a type without the blocks behavior (a File,
+    an Image), where reading `blocks` would acquire its folder's."""
+    return IBlocks(obj).blocks or {} if IBlocks.providedBy(obj) else {}
+
+
+def own_layout(obj) -> dict | None:
+    """`obj`'s blocks layout, as `own_blocks`."""
+    return IBlocks(obj).blocks_layout if IBlocks.providedBy(obj) else None
+
+
 def _by_canonical(translation) -> dict[str, tuple[str, dict]]:
     """A translation's blocks by the source block each came from: (its own
     id, the block)."""
-    blocks = getattr(translation, "blocks", None) or {}
+    blocks = own_blocks(translation)
     return {
         block["@canonical"]: (block_id, block)
         for block_id, block in _all_blocks(blocks)
@@ -294,8 +305,11 @@ def _a_person_s(block: dict) -> bool:
 
 
 def _record(translation) -> dict:
-    """The translation's record of its own fields (behaviors.py)."""
-    return dict(getattr(translation, FIELD, None) or {})
+    """The translation's record of its own fields (behaviors.py): none for a
+    type without the behavior, where reading it would acquire its folder's."""
+    if not IMachineTranslation.providedBy(translation):
+        return {}
+    return dict(getattr(IMachineTranslation(translation), FIELD) or {})
 
 
 def made_by_hand(obj) -> bool:
@@ -315,7 +329,7 @@ def made_by_hand(obj) -> bool:
         return False
     return not any(
         isinstance(block, dict) and block.get("@canonical")
-        for _, block in _all_blocks(getattr(obj, "blocks", None) or {})
+        for _, block in _all_blocks(own_blocks(obj))
     )
 
 
@@ -393,7 +407,7 @@ def plan(source, language: str, *, again: bool = False) -> Plan:
             continue
         planned.texts.append((key, html))
         planned.fingerprints[key] = fingerprint
-    for block_id, block in _all_blocks(getattr(source, "blocks", None) or {}):
+    for block_id, block in _all_blocks(own_blocks(source)):
         html = _source_html(block)
         if not html:
             continue
@@ -570,7 +584,7 @@ def _fingerprints(source) -> dict[str, str]:
     }
     current.update({
         block_id: block_html.fingerprint(html)
-        for block_id, block in _all_blocks(getattr(source, "blocks", None) or {})
+        for block_id, block in _all_blocks(own_blocks(source))
         if (html := _source_html(block))
     })
     return current
@@ -593,8 +607,8 @@ def built(
         _fingerprints(source) if current is None else current,
         IUUID(translation),
     )
-    blocks, ids = builder.blocks(source.blocks or {})
-    return _Links(language).switch(blocks), _layout(source.blocks_layout, ids)
+    blocks, ids = builder.blocks(own_blocks(source))
+    return _Links(language).switch(blocks), _layout(own_layout(source), ids)
 
 
 def expected_place(source, language: str, create: bool):

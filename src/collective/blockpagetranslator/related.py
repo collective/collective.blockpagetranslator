@@ -15,6 +15,7 @@ person's, and machine translation leaves them alone.
 """
 
 from collective.blockpagetranslator.behaviors import FIELD
+from collective.blockpagetranslator.behaviors import IMachineTranslation
 from plone import api
 from plone.base.interfaces import ILanguage
 from plone.app.multilingual.interfaces import ITranslatable
@@ -98,6 +99,10 @@ def on_registration(event) -> None:
     for relation in list(relations):
         relating = relation.from_object
         if relating is None or ILanguage(relating).get_language() != language:
+            continue
+        if not IMachineTranslation.providedBy(relating):
+            # No record of its own (reading one would acquire its folder's):
+            # machine translation never set its related items.
             continue
         record = dict(getattr(relating, FIELD, None) or {})
         if record.get(RELATED_ITEMS) != _ids(relating):
