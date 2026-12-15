@@ -53,8 +53,8 @@ def out_of_date(source, language: str) -> bool:
         # translate.plan finds them, write it.
         return False
     blocks, layout = translate.built(source, translation, language)
-    return blocks != (getattr(translation, "blocks", None) or {}) or layout != (
-        getattr(translation, "blocks_layout", None)
+    return blocks != translate.own_blocks(translation) or layout != (
+        translate.own_layout(translation)
     )
 
 
@@ -63,9 +63,7 @@ def _has_blocks_of_its_own(translation) -> bool:
     source block."""
     return any(
         isinstance(block, dict) and not block.get("@canonical")
-        for _, block in translate._all_blocks(
-            getattr(translation, "blocks", None) or {}
-        )
+        for _, block in translate._all_blocks(translate.own_blocks(translation))
     )
 
 
@@ -73,7 +71,7 @@ def _a_person_s_work(obj) -> bool:
     """A block or a page field of `obj` is a person's."""
     if any(
         isinstance(block, dict) and translate._a_person_s(block)
-        for _, block in translate._all_blocks(getattr(obj, "blocks", None) or {})
+        for _, block in translate._all_blocks(translate.own_blocks(obj))
     ):
         return True
     return any(
