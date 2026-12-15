@@ -8,6 +8,7 @@ The environment holds only what is the process's: the sweep's chain
 """
 
 from collective.blockpagetranslator import wire
+from collective.blockpagetranslator.translators import KEYED
 from collective.blockpagetranslator.translators import TRANSLATORS
 from functools import partial
 from plone.registry.interfaces import IRegistry
@@ -52,7 +53,7 @@ def by_name(name: str):
     site (a translator runs in a thread without one)."""
     if name not in TRANSLATORS:
         raise KeyError(f"{name!r} is not one of {sorted(TRANSLATORS)}")
-    if name == "google":
+    if name in KEYED:
         registry = queryUtility(IRegistry)
         key = (
             (registry.get(GOOGLE_KEY) if registry is not None else None) or ""

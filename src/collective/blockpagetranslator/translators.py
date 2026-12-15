@@ -77,6 +77,9 @@ GOOGLE_TIMEOUT_SECONDS = 30
 # Traditional Chinese, which Google's v2 names zh-TW
 # (https://cloud.google.com/translate/docs/languages).
 GOOGLE_LANGUAGE_CODES = {"zh-hk": "zh-TW"}
+# Google's Translation LLM, through the same v2 call: the model named in the
+# body. Google ignores the project in its path and bills the key's project.
+GOOGLE_LLM_MODEL = "projects/-/locations/us-central1/models/general/translation-llm"
 
 
 def wait(seconds: float) -> None:
@@ -109,14 +112,19 @@ def _error_message(error: urllib.error.HTTPError) -> str:
         return str(error.reason)
 
 
-def _google_request(texts: list[str], source: str, target: str, key: str) -> list[str]:
+def _google_request(
+    texts: list[str], source: str, target: str, key: str, model: str | None
+) -> list[str]:
     url = os.environ.get(GOOGLE_URL_SETTING) or GOOGLE_URL
-    body = json.dumps({
+    request_body = {
         "q": texts,
         "source": source,
         "target": target,
         "format": "html",
-    }).encode()
+    }
+    if model is not None:
+        request_body["model"] = model
+    body = json.dumps(request_body).encode()
     for attempt in range(1, GOOGLE_ATTEMPTS + 1):
         request = urllib.request.Request(  # noqa: S310 (Google's URL, or a test's)
             url,
@@ -169,16 +177,26 @@ def _google_request(texts: list[str], source: str, target: str, key: str) -> lis
     return translated
 
 
-def google(htmls: list[str], source: str, target: str, *, key: str) -> list[str]:
+def google(
+    htmls: list[str], source: str, target: str, *, key: str, model: str | None = None
+) -> list[str]:
     """Google Cloud Translation Basic (v2), with HTML: markup, `translate="no"`
     and attributes are Google's to keep. `key` is the site's
-    (settings.translator)."""
+    (settings.translator); `model`, a model other than Google's standard one."""
     source = GOOGLE_LANGUAGE_CODES.get(source, source)
     target = GOOGLE_LANGUAGE_CODES.get(target, target)
     out: list[str] = []
     for texts in _requests(htmls):
-        out += _google_request(texts, source, target, key)
+        out += _google_request(texts, source, target, key, model)
     return out
 
 
-TRANSLATORS = {"stub": stub, "google": google}
+def google_llm(htmls: list[str], source: str, target: str, *, key: str) -> list[str]:
+    """Google's Translation LLM: billed for the characters sent and those
+    answered, about three times slower than the standard model."""
+    return google(htmls, source, target, key=key, model=GOOGLE_LLM_MODEL)
+
+
+TRANSLATORS = {"stub": stub, "google": google, "google-llm": google_llm}
+# The translators that need the site's Google key.
+KEYED = frozenset({"google", "google-llm"})
