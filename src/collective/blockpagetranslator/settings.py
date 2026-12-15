@@ -7,6 +7,7 @@ The environment holds only what is the process's: the sweep's chain
 (chain.py) and Google's URL for tests (translators.py).
 """
 
+from collective.blockpagetranslator import wire
 from collective.blockpagetranslator.translators import TRANSLATORS
 from functools import partial
 from plone.registry.interfaces import IRegistry
@@ -45,7 +46,8 @@ class NoKey(LookupError):
 
 
 def by_name(name: str):
-    """The translator `name`, with the site's key if it needs one. A name that
+    """The translator `name`, with the site's key if it needs one, sent
+    only what translating needs (wire.py). A name that
     is no translator raises KeyError; Google with no key, NoKey. Read in the
     site (a translator runs in a thread without one)."""
     if name not in TRANSLATORS:
@@ -57,8 +59,8 @@ def by_name(name: str):
         ).strip()
         if not key:
             raise NoKey(f"{GOOGLE_KEY} is empty")
-        return partial(TRANSLATORS[name], key=key)
-    return TRANSLATORS[name]
+        return wire.compacting(partial(TRANSLATORS[name], key=key))
+    return wire.compacting(TRANSLATORS[name])
 
 
 def translator():

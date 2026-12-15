@@ -17,6 +17,14 @@ this translates whole pages, and keeps them translated.
   and rich text keeps its inline markup. So this package needs no block
   schemas: it reads the HTML, and writes each translated piece back by its
   path.
+- **A translator is sent only what translating needs** (`wire.py`). Google
+  bills every character sent, markup included, and a third of the HTML says
+  where each piece goes back, which this package already knows. So a block
+  with one field is sent as that field's contents; with more, each is in
+  `<div i=N>`; rich text's markers are `s=N` and `l=N`; a field marked
+  `translate="no"` isn't sent. The answer is made into the block's HTML
+  again before it is written. The characters counted (the dry run, the
+  monthly budget) are those sent.
 - **Search reads the same value as text.** Until plone.restapi passes a
   block's `searchableText` through an HTML-to-text transform itself, this
   package does, before the value reaches any index (the catalog or an external

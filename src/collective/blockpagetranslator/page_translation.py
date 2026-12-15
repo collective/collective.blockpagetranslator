@@ -29,6 +29,7 @@ from AccessControl.SpecialUsers import system as system_user
 from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
+from collective.blockpagetranslator import wire
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
 from concurrent.futures import ThreadPoolExecutor
@@ -195,7 +196,9 @@ def _translate_all(
 def _spend(site_path: str, uid: str, translate_text, planned: dict) -> bool:
     """Count what is about to be sent against the site's monthly budget
     (budget.py); False, and logged, when it would pass the cap."""
-    characters = sum(len(html) for plan in planned.values() for _, html in plan.texts)
+    characters = sum(
+        wire.size(html) for plan in planned.values() for _, html in plan.texts
+    )
     if not characters or budget.is_free(translate_text):
         return True
     if in_site(site_path, lambda site: budget.spend(site, characters), commit=True):
