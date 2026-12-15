@@ -20,26 +20,26 @@ an import and every zconsole script start Zope too):
   (HEADER), so nothing else can start batches. Required with the URL.
 
 A chain starts when the server starts (for every site), when a save's
-translation isn't done in its time (on_save.py), and from a shell once a
-script (an import) has changed the site: `python -m
+translation isn't done in its time (on_save.py), when a server's watch finds
+stale pages no chain is on (watch), and from a shell: `python -m
 collective.blockpagetranslator.chain <site path>`, with the same settings in
 its environment, waits for the first batch. The site's claim lets one
 batch at a time run, so a chain started beside another ends at once. A chain
 goes through every stale page (a pass), and then through those still stale
 again for as long as a pass translates something: a page that fails, however
-slowly, never keeps the others from being tried, and isn't tried for ever. It
-ends when no page is stale, a pass translates nothing (what couldn't be
-translated is logged), or the site is busy.
+slowly, never keeps the others from being tried. It ends when no page is
+stale, a pass translates nothing (what couldn't be translated is logged), or
+the site is busy.
 
-If a batch dies (a suspend, a restart), its claim is abandoned; if the request
-for the next batch fails, the site's note that one is due (DUE) stays. A
-watching server finds either once it is CLAIM_SECONDS old, and starts the
-chain again. A chain that ended leaves neither.
+Every running server looks every WATCH_SECONDS for stale pages that no chain
+is on: what a script (an import, an apply) changed, what a chain left when its
+batch died (a suspend, a restart: its claim abandoned, CLAIM_SECONDS old) or
+its next request failed, and pages that failed, which are tried again each
+round. A live claim (a batch, or a script writing) is left alone.
 """
 
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator.page_translation import in_site
-from persistent.mapping import PersistentMapping
 from Products.Five.browser import BrowserView
 from typing import TypedDict
 from zope.annotation.interfaces import IAnnotations
@@ -75,11 +75,10 @@ TICK_SECONDS = 10.0
 # How long a request waits for its batch: a batch has BATCH_SECONDS, and the
 # page it is on has up to PAGE_SECONDS of its own, beside two scans.
 TIMEOUT_SECONDS = 300.0
-# On the site, while its chain goes on: since when its next batch is due.
-DUE = "collective.blockpagetranslator.chain.due"
-# How often a server looks for an interrupted chain. Seldom: it is the
-# exception, and what it left can wait. Looking reads the site's two notes
-# from the database; a request is sent only when a chain is picked up.
+# How often a server looks for work no chain is doing: what a script changed,
+# what an interrupted chain left, a page that failed. Seldom: a save is
+# translated on its own, and the rest can wait. Looking is a catalog search,
+# with no request; a request is sent only when a chain is started.
 WATCH_SECONDS = 900.0
 # Set to stop the watch (tests; a server's ends with its process).
 WATCH_STOPPED = threading.Event()
@@ -201,51 +200,37 @@ def on_server_start(event) -> None:
     logger.info("the sweep's chain is on: %s", os.environ[URL])
 
 
-def _set_due(site, going_on: bool) -> None:
-    """Note on the site that its chain's next batch is due now, or that the
-    chain has ended."""
-    annotations = IAnnotations(site)
-    due = annotations.get(DUE)
-    if not going_on:
-        if due is not None:
-            annotations.pop(DUE)
-    elif due is None:
-        annotations[DUE] = PersistentMapping(at=time.time())
-    else:
-        # Only the note itself changes, never the site's annotations.
-        due["at"] = time.time()
-
-
-def _interrupted(site) -> bool:
-    """Whether the site's chain (or whatever held its claim) stopped without
-    ending: its claim is abandoned, or nobody holds one and a batch has been
-    due for as long."""
-    annotations = IAnnotations(site)
-    left = annotations.get(sweep.CLAIM)
-    if left is None:
-        left = annotations.get(DUE)
-    return left is not None and time.time() - left["at"] >= sweep.CLAIM_SECONDS
+def _has_work(site) -> bool:
+    """Whether the site has stale pages and nobody is working on them: no
+    claim, or one abandoned (its holder died)."""
+    held = IAnnotations(site).get(sweep.CLAIM)
+    if held is not None and time.time() - held["at"] < sweep.CLAIM_SECONDS:
+        return False
+    return bool(sweep.stale_pages(site))
 
 
 def pick_up(site_path: str) -> None:
-    """Start the site's chain again if it was interrupted. Several servers may
-    at once: the claim lets one go on."""
-    if in_site(site_path, _interrupted, commit=False):
-        logger.warning("%s: the sweep's chain was interrupted; going on", site_path)
+    """Start the site's chain if it has work no chain is doing. Several
+    servers may at once: the claim lets one go on."""
+    if in_site(site_path, _has_work, commit=False):
+        logger.info(
+            "%s: pages are stale and no chain is on them; starting one", site_path
+        )
         start(site_path)
 
 
 def watch(stopped: threading.Event) -> None:
-    """Every WATCH_SECONDS, pick up the chains that were interrupted, on every
-    site. A round that fails is logged, and the next one goes on: the database
-    can be out of reach for a while (a suspended server's connections are dead
-    when it resumes), and this thread is what recovers from that."""
+    """Every WATCH_SECONDS, start a chain on every site with work no chain
+    is doing (pick_up). A round that fails is logged, and the next one goes
+    on: the database can be out of reach for a while (a suspended server's
+    connections are dead when it resumes), and this thread is what recovers
+    from that."""
     while not stopped.wait(WATCH_SECONDS):
         try:
             for site_path in _sites():
                 pick_up(site_path)
         except Exception:
-            logger.exception("looking for interrupted chains failed")
+            logger.exception("looking for stale pages failed")
 
 
 class BatchView(BrowserView):
@@ -307,15 +292,8 @@ class BatchStream:
                 after=self.step.get("after"),
                 passed_on=SLICE,
             )
-            # A busy site's chain is another's: its note is left.
             if not self.outcome.get("busy"):
-                next_step = _next(self.site_path, self.step, self.outcome)
-                in_site(
-                    self.site_path,
-                    lambda site: _set_due(site, next_step is not None),
-                    commit=True,
-                )
-                self.next_step = next_step
+                self.next_step = _next(self.site_path, self.step, self.outcome)
         except BaseException as error:
             logger.exception("a batch on %s failed", self.site_path)
             self.outcome = {"error": repr(error)}

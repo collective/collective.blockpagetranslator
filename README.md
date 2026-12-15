@@ -246,22 +246,25 @@ goes on after them.
 Set them in the web server's environment only, never for a script: the
 release, an import and every zconsole script start Zope too. A chain starts
 when a web server starts (for every site), when a save's translation isn't
-done in its time, and from a shell once a script (an import) has changed the
-site: `python -m collective.blockpagetranslator.chain <site path>`, with the
-same settings in its environment.
+done in its time, when a server's watch finds work (below), and from a shell:
+`python -m collective.blockpagetranslator.chain <site path>`, with the same
+settings in its environment.
 
 A chain goes through every stale page, and again through those still stale
 for as long as a pass translates something. So a page that fails (logged with
-its error) doesn't keep the others from being translated, gets another try
-after a passing error, and isn't tried for ever.
+its error) doesn't keep the others from being translated, and gets another
+try after a passing error.
 
-An open request doesn't stop a host from suspending a server it has too many
-of, so a chain can be interrupted: its batch dies, or the next request fails.
-Every running server looks for that every 15 minutes, and starts the chain
-again once the claim has been abandoned, or the next batch due, for five
-minutes. Looking is a small read of the database, with no request: it neither
-wakes a suspended server nor keeps one up, so where every server is suspended,
-the chain goes on once one has been up for 15 minutes.
+Every running server looks every 15 minutes for stale pages that no chain is
+on, and starts one. That is what a script changed (an import, a deploy's
+content), what a chain left when it was interrupted (a host may suspend a
+server it has too many of, even with a request open: the batch dies, or the
+next request fails), and a page that failed, which is tried again each round
+(its error logged each time). A site whose claim is live (a batch running, or
+a script writing) is left alone; an abandoned claim, five minutes old, isn't.
+Looking is a catalog search, with no request: it neither wakes a suspended
+server nor keeps one up, so where every server is suspended, the chain goes
+on once one has been up for 15 minutes.
 
 ### One writer at a time
 

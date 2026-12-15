@@ -468,24 +468,62 @@ def test_a_chain_whose_next_request_failed_goes_on(server, soon, monkeypatch):
     assert failing
 
 
-@pytest.mark.parametrize("how", ["nothing stale", "stuck", "live"])
-def test_a_chain_that_ended_or_still_runs_is_left_alone(server, soon, monkeypatch, how):
-    """Only an interrupted chain is picked up: not one that finished, nor one
-    that stopped at a page that can't be translated (it would ask the
-    translator again for ever), nor one whose batch is running."""
+def test_the_watch_sweeps_what_a_script_changed(server, soon):
+    """A script (an import, a site's apply) changes the site and ends: it
+    leaves stale pages, and no chain, claim or note of one. The watch looks
+    for work left, not for a chain to go on with: the next round translates
+    them (2026-12-15: an apply's changes stayed untranslated until a chain
+    was started by hand)."""
+    portal = server["portal"]
+    (page,) = stale_pages(portal, ["Imported"])
+    site_path = "/" + portal.getId()
+    lease = sweep.Lease(site_path)
+    assert lease.acquire()  # the script's claim while it writes
+    lease.release()
+
+    chain.pick_up(site_path)
+
+    assert until(lambda: has_french(portal, page), 30)
+
+
+def test_a_page_that_could_not_be_translated_is_tried_again_at_the_next_round(
+    server, soon, monkeypatch
+):
+    """A chain ends at a page it can't translate; the page is still stale, so
+    the next round tries it again: a passing failure (the translator out of
+    reach) is put right without a save, and one that lasts is logged every
+    round."""
     portal = server["portal"]
     site_path = "/" + portal.getId()
-    if how == "stuck":
-        stale_pages(portal, ["Stuck"])
-        monkeypatch.setattr(sweep, "translate_page", lambda *args, **kwargs: {})
+    stale_pages(portal, ["Stuck"])
+    monkeypatch.setattr(sweep, "translate_page", lambda *args, **kwargs: {})
     requests.post(batch_url(server), headers={chain.HEADER: SECRET}, timeout=60)
+    started = []
+    monkeypatch.setattr(chain, "start", lambda *a, **kw: started.append(a))
+
+    chain.pick_up(site_path)
+
+    assert started == [(site_path,)]
+
+
+@pytest.mark.parametrize("how", ["nothing stale", "live"])
+def test_a_site_with_no_work_or_a_chain_running_is_left_alone(
+    server, soon, monkeypatch, how
+):
+    """Nothing is started where no page is stale, nor beside a batch that is
+    running (its claim is live)."""
+    portal = server["portal"]
+    site_path = "/" + portal.getId()
+    if how == "live":
+        stale_pages(portal, ["Being translated"])
+    else:
+        requests.post(batch_url(server), headers={chain.HEADER: SECRET}, timeout=60)
     lease = sweep.Lease(site_path)
     if how == "live":
         assert lease.acquire()
     try:
         started = []
         monkeypatch.setattr(chain, "start", lambda *a, **kw: started.append(a))
-        time.sleep(3)  # longer than a claim lasts unrenewed
         chain.pick_up(site_path)
         assert started == []
     finally:
@@ -533,13 +571,12 @@ def slow_and_failing(monkeypatch, portal, broken: list[str], fails=None):
 
 
 def ended(portal, quiet: float = 3.0, seconds: float = 90.0) -> None:
-    """Wait until the site's chain has ended: no claim and no batch due, for
-    `quiet` seconds."""
+    """Wait until the site's chain has ended: no claim, for `quiet` seconds."""
     site_path = "/" + portal.getId()
 
     def idle(site) -> bool:
         annotations = IAnnotations(site)
-        return sweep.CLAIM not in annotations and chain.DUE not in annotations
+        return sweep.CLAIM not in annotations
 
     deadline = time.monotonic() + seconds
     since = None
