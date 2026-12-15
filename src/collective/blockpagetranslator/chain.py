@@ -27,8 +27,9 @@ its environment, waits for the first batch. The site's claim lets one
 batch at a time run, so a chain started beside another ends at once. A chain
 goes through every stale page (a pass), and then through those still stale
 again for as long as a pass translates something: a page that fails, however
-slowly, never keeps the others from being tried. It ends when no page is stale, a pass translates nothing (what couldn't be
-translated is logged), or the site is busy.
+slowly, never keeps the others from being tried. It ends when no page is
+stale, a pass translates nothing (what couldn't be translated is logged), or
+the site is busy.
 
 Every running server looks every WATCH_SECONDS for stale pages that no chain
 is on: what a script (an import, an apply) changed, what a chain left when its
@@ -212,15 +213,18 @@ def pick_up(site_path: str) -> None:
     """Start the site's chain if it has work no chain is doing. Several
     servers may at once: the claim lets one go on."""
     if in_site(site_path, _has_work, commit=False):
-        logger.info("%s: pages are stale and no chain is on them; starting one", site_path)
+        logger.info(
+            "%s: pages are stale and no chain is on them; starting one", site_path
+        )
         start(site_path)
 
 
 def watch(stopped: threading.Event) -> None:
     """Every WATCH_SECONDS, start a chain on every site with work no chain
-    is doing (pick_up). A round that fails is logged, and the next one goes on: the database
-    can be out of reach for a while (a suspended server's connections are dead
-    when it resumes), and this thread is what recovers from that."""
+    is doing (pick_up). A round that fails is logged, and the next one goes
+    on: the database can be out of reach for a while (a suspended server's
+    connections are dead when it resumes), and this thread is what recovers
+    from that."""
     while not stopped.wait(WATCH_SECONDS):
         try:
             for site_path in _sites():
