@@ -6,6 +6,7 @@ The key is plone.app.multilingual's "Google Translation API Key"
 (plone.google_translation_key), so a site has one place for it.
 """
 
+from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import settings
 from collective.blockpagetranslator import translators
 from collective.blockpagetranslator.fake_google import FakeGoogle
@@ -156,8 +157,25 @@ def test_a_site_s_google_translator_uses_plone_app_multilingual_s_key(site, goog
 
     translate = settings.translator()
 
-    assert translate(["<p>One</p>"], "en", "fr") == ["<p>fr:One</p>"]
+    assert translate(['<div data-field="title">One</div>'], "en", "fr") == [
+        '<div data-field="title">fr:One</div>'
+    ]
     assert google.requests[0]["headers"]["X-Goog-Api-Key"] == KEY
+
+
+def test_a_site_s_google_translator_is_sent_only_what_translating_needs(site, google):
+    """Google bills every character sent, markup included: where each piece
+    goes back stays here (wire.py)."""
+    api.portal.set_registry_record("plone.google_translation_key", KEY)
+    html = (
+        '<div data-field="value" data-format="slate">'
+        '<p data-slate="0">Some <strong data-slate="1">bold</strong></p></div>'
+    )
+
+    (out,) = settings.translator()([html], "en", "fr")
+
+    assert google.requests[0]["body"]["q"] == ["<p>Some <strong s=1>bold</strong></p>"]
+    assert out == html.replace(">Some ", ">fr:Some ")
 
 
 def test_with_no_key_machine_translation_is_off_and_says_why(site, caplog):
@@ -167,10 +185,15 @@ def test_with_no_key_machine_translation_is_off_and_says_why(site, caplog):
     assert "plone.google_translation_key" in caplog.text
 
 
-def test_the_stub_needs_no_key(site):
+def test_the_stub_needs_no_key_and_costs_nothing(site):
     api.portal.set_registry_record("collective.blockpagetranslator.translator", "stub")
 
-    assert settings.translator() is translators.stub
+    translate = settings.translator()
+
+    assert budget.is_free(translate)
+    assert translate(['<div data-field="title">One</div>'], "en", "fr") == [
+        '<div data-field="title">[fr] One</div>'
+    ]
 
 
 def test_the_fake_translates_inside_each_field_as_google_does(google):

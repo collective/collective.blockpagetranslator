@@ -22,6 +22,7 @@ from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import settings
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate
+from collective.blockpagetranslator import wire
 from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.page_translation import translate_page
 from plone import api
@@ -32,8 +33,9 @@ import sys
 import time
 
 
-# Cloud Translation Basic, in US dollars, for the estimate printed; the
-# characters counted are the HTML sent, so it errs high.
+# Cloud Translation Basic, in US dollars, for the estimate printed: the
+# characters counted are those sent (wire.py), markup included, as Google
+# bills them.
 COST_PER_MILLION_CHARACTERS = 20.0
 MAX_CHARACTERS = 100_000
 # Each page's time, its languages side by side: long enough for Google's
@@ -103,7 +105,7 @@ def _check(site_path, pages, translator, language, max_characters, dry_run):
         for page_path in pages:
             page = _source(site, site_path, page_path)
             sizes[page_path] = sum(
-                len(html)
+                wire.size(html)
                 for code in languages
                 for _, html in translate.plan(page, code, again=True).texts
             )

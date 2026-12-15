@@ -149,6 +149,14 @@ def test_over_the_cap_nothing_is_sent(site, recording):
     assert french(site, 0) is None
 
 
+def test_a_translator_is_sent_only_what_translating_needs(site, recording):
+    # Where each piece goes back (data-field) stays here (wire.py).
+    run(site, ["/en/page-0"])
+    assert recording.texts()
+    assert not [text for text in recording.texts() if "data-field" in text]
+    assert french(site, 0).title == "fr~Page 0"
+
+
 def test_the_characters_sent_and_their_cost_are_reported(site, recording):
     outcome = run(site, ["/en/page-0", "/en/page-1"])
     sent = sum(len(text) for text in recording.texts())
