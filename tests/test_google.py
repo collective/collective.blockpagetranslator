@@ -45,6 +45,23 @@ def test_every_text_is_sent_as_html_with_the_languages_and_the_key(google):
     assert KEY not in request["path"]
 
 
+def test_google_s_translation_llm_is_the_same_call_naming_its_model(google):
+    """Google's Translation LLM answers the same v2 call, with the model named:
+    any project in its path, the key's project is billed."""
+    out = translators.google_llm(["<p>One</p>"], "en", "ar", key=KEY)
+
+    assert out == ["<p>ar:One</p>"]
+    (request,) = google.requests
+    assert request["body"] == {
+        "q": ["<p>One</p>"],
+        "source": "en",
+        "target": "ar",
+        "format": "html",
+        "model": translators.GOOGLE_LLM_MODEL,
+    }
+    assert request["headers"]["X-Goog-Api-Key"] == KEY
+
+
 def test_traditional_chinese_for_hong_kong_is_asked_for_as_google_names_it(google):
     """Plone's zh-hk has no code of its own at Google: its Traditional
     Chinese is zh-TW (cloud.google.com/translate/docs/languages)."""
@@ -103,6 +120,38 @@ def test_a_rate_limit_or_server_error_is_tried_again_after_a_wait(google):
     assert len(google.requests) == 3
     assert len(google.waits) == 2
     assert google.waits[0] < google.waits[1]
+
+
+def _forbidden(reason: str, message: str) -> dict:
+    """A 403 as Google's v2 writes it: the reason says which kind."""
+    return {
+        "error": {
+            "code": 403,
+            "message": message,
+            "errors": [{"message": message, "domain": "usageLimits", "reason": reason}],
+        }
+    }
+
+
+def test_a_rate_limit_google_answers_as_403_is_tried_again_after_a_wait(google):
+    # Google's v2 answers a per-user or per-minute limit with 403, not 429.
+    google.reply(403, _forbidden("userRateLimitExceeded", "User Rate Limit Exceeded"))
+    google.reply(403, _forbidden("rateLimitExceeded", "Rate Limit Exceeded"))
+
+    out = translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert out == ["<p>fr:One</p>"]
+    assert len(google.requests) == 3
+    assert len(google.waits) == 2
+
+
+def test_another_403_raises_at_once(google):
+    google.reply(403, _forbidden("forbidden", "Requests from this API are blocked."))
+
+    with pytest.raises(translators.TranslatorError, match="403 Requests from this API"):
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert len(google.requests) == 1
 
 
 def test_one_that_keeps_failing_raises_after_the_last_attempt(google):
@@ -176,6 +225,33 @@ def test_a_site_s_google_translator_is_sent_only_what_translating_needs(site, go
 
     assert google.requests[0]["body"]["q"] == ["<p>Some <strong s=1>bold</strong></p>"]
     assert out == html.replace(">Some ", ">fr:Some ")
+
+
+def test_a_site_s_llm_translator_uses_the_same_key(site, google):
+    api.portal.set_registry_record(
+        "collective.blockpagetranslator.translator", "google-llm"
+    )
+    api.portal.set_registry_record("plone.google_translation_key", KEY)
+
+    translate = settings.translator()
+
+    assert translate(['<div data-field="title">One</div>'], "en", "ar") == [
+        '<div data-field="title">ar:One</div>'
+    ]
+    (request,) = google.requests
+    assert request["headers"]["X-Goog-Api-Key"] == KEY
+    assert request["body"]["model"] == translators.GOOGLE_LLM_MODEL
+    assert not budget.is_free(translate)
+
+
+def test_with_no_key_the_llm_translator_is_off_too(site, caplog):
+    api.portal.set_registry_record(
+        "collective.blockpagetranslator.translator", "google-llm"
+    )
+    caplog.set_level(logging.WARNING, logger="collective.blockpagetranslator")
+
+    assert settings.translator() is None
+    assert "plone.google_translation_key" in caplog.text
 
 
 def test_with_no_key_machine_translation_is_off_and_says_why(site, caplog):
