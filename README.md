@@ -100,8 +100,9 @@ this translates whole pages, and keeps them translated.
   translation into it is renamed once, when its title is first translated:
   /en/about-us's French is /fr/a-propos, as a person renames a translation
   plone.app.multilingual made with its source's id. A later title doesn't
-  rename it, nor does one a person renamed; the items of a folder that keeps
-  ids keep them.
+  rename it, nor does one a person renamed, nor a folder's translation that
+  already has items in it (one made empty on the way by an earlier version);
+  the items of a folder that keeps ids keep them.
 - **A folder is translated before anything in it.** An item goes only into
   its folder's translation once that is written, never into one made empty
   on the way: naming that later would move everything in it, in every

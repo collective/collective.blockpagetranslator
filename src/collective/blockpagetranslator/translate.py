@@ -52,8 +52,8 @@ A translation is made with its source's id, as plone.app.multilingual makes
 it, and its record notes that id. In a language the site lists
 (settings.translated_ids) it is named from its translated title once, when
 its title is first written. A later title doesn't rename it (its address
-stays), nor does one a person renamed; the items of a folder that keeps ids
-(ids.py) keep them.
+stays), nor does one a person renamed, nor a folder's translation that already
+has items in it; the items of a folder that keeps ids (ids.py) keep them.
 
 **An item goes only into its folder's translation once that is written.**
 None is made on the way, empty and with its source's id: naming it later
@@ -63,6 +63,7 @@ transaction. An item whose folder's translation isn't written yet waits
 first, and an item whose folder failed is left stale until the folder is done.
 """
 
+from Acquisition import aq_base
 from Acquisition import aq_chain
 from Acquisition import aq_inner
 from Acquisition import aq_parent
@@ -856,18 +857,27 @@ def _share_file(source, translation) -> bool:
     return True
 
 
+def _holds_items(translation) -> bool:
+    """Whether `translation` is a folder with anything in it."""
+    return hasattr(aq_base(translation), "objectIds") and bool(translation.objectIds())
+
+
 def _name(source, translation, language: str):
     """`translation`, named from its title just translated, if its language's
     translations are (settings.translated_ids) and it still has the id it was
     made with. A name another item has takes a free one. A file or an image
     keeps its id (ids.named_by_its_file): it is its file's name, report.pdf,
-    and one named from its translated title would lose its extension."""
+    and one named from its translated title would lose its extension. A
+    folder's translation with items in it keeps its id too: renaming it would
+    move them all, in one transaction. A folder is translated before anything
+    goes in it, so only one made empty on the way, before that rule, has any."""
     record = _record(translation)
     if (
         language not in translated_ids()
         or keeps_ids(source)
         or named_by_its_file(source)
         or record.get(ID) != translation.getId()
+        or _holds_items(translation)
     ):
         return translation
     new_id = getUtility(IURLNormalizer).normalize(translation.title, locale=language)

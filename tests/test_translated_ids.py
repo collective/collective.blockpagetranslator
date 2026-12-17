@@ -118,6 +118,26 @@ def test_a_folder_translation_never_written_holds_back_what_is_in_it(named):
     assert translate.translation_of(staff, "fr") is None
 
 
+def test_a_folder_translation_with_items_in_it_keeps_its_id(named):
+    # Made empty before folders were translated first, and items put in it:
+    # naming it now would move them all, in one transaction.
+    folder = page(named["en"], "who", "Who we are")
+    fr_folder = made_empty(folder, "fr")
+    page(fr_folder, "fr-our-staff", "FR Our staff")
+    translate.translate_item(folder, stub)
+    fr = translate.translation_of(folder, "fr")
+    assert fr.title == "FR Who we are"
+    assert path(fr) == "fr/who"
+    assert path(fr["fr-our-staff"]) == "fr/who/fr-our-staff"
+
+
+def test_an_empty_folder_translation_is_named_from_its_title(named):
+    folder = page(named["en"], "who", "Who we are")
+    made_empty(folder, "fr")
+    translate.translate_item(folder, stub)
+    assert path(translate.translation_of(folder, "fr")) == "fr/fr-who-we-are"
+
+
 def test_a_later_title_does_not_rename_it(named):
     about = page(named["en"], "about-us", "About us")
     translate.translate_item(about, stub)
