@@ -163,7 +163,10 @@ Its settings are in the site's registry:
   site in a language before paying for one. `google` uses Google Cloud
   Translation, with the site's key in plone.app.multilingual's "Google
   Translation API Key" (`plone.google_translation_key`, its control panel);
-  with no key, translation is off, and the log says so. Empty: off.
+  with no key, translation is off, and the log says so. `google-llm` is
+  Google's Translation LLM through the same call and the same key: billed
+  for the characters sent and answered, and about three times slower.
+  Empty: off.
 - `collective.blockpagetranslator.machine_languages`: the languages pages are
   machine-translated into, from the site's default language. A language not
   listed is translated by people, or not at all.
