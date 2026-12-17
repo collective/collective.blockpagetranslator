@@ -94,32 +94,41 @@ def fr(obj):
     return ITranslationManager(obj).get_translation("fr")
 
 
+def translated(*items):
+    """Each item translated in turn: a folder before what is in it, as the
+    sweep goes (what is in a folder waits for its translation)."""
+    for item in items:
+        translate.translate_item(item, stub)
+
+
 def test_a_folder_is_a_source(videos):
     assert translate.is_source(videos)
 
 
-def test_a_folder_s_title_and_description_are_translated(videos):
-    translate.translate_item(videos, stub)
+def test_a_folder_s_title_and_description_are_translated(publications, videos):
+    translated(publications, videos)
     assert fr(videos).title == "FR Videos"
     assert fr(videos).description == "FR Our hearings, recorded"
     assert fr(videos).portal_type == "Folder"
 
 
 def test_a_page_in_a_folder_is_in_the_folder_s_translation(publications, videos, talk):
-    translate.translate_item(talk, stub)
+    translated(publications, videos, talk)
     assert fr(talk).aq_parent == fr(videos)
     assert fr(videos).aq_parent == fr(publications)
 
 
-def test_a_file_in_a_folder_is_in_the_folder_s_translation(videos, report):
-    translate.translate_item(report, stub)
+def test_a_file_in_a_folder_is_in_the_folder_s_translation(
+    publications, videos, report
+):
+    translated(publications, videos, report)
     assert fr(report).aq_parent == fr(videos)
     assert fr(report).getId() == "report.pdf"
 
 
 def test_a_page_placed_above_its_folder_is_moved_into_it(publications, videos, talk):
     """As translations made before folders were translated were placed."""
-    translate.translate_item(talk, stub)
+    translated(publications, videos, talk)
     api.content.move(fr(talk), fr(publications))
     assert fr(talk).aq_parent == fr(publications)
     talk.title = "A longer talk"
@@ -136,8 +145,7 @@ def test_the_sweep_finds_a_folder_with_no_translation(portal, videos):
 def test_the_sweep_finds_a_page_placed_above_its_folder(
     portal, publications, videos, talk
 ):
-    translate.translate_item(videos, stub)
-    translate.translate_item(talk, stub)
+    translated(publications, videos, talk)
     api.content.move(fr(talk), fr(publications))
     assert "/plone/en/publications/videos/talk" in [
         path for path, _ in sweep.stale_pages(portal)
@@ -146,6 +154,8 @@ def test_the_sweep_finds_a_page_placed_above_its_folder(
 
 @pytest.fixture
 def link_to(publications):
+    translated(publications)
+
     def make(url, name="link"):
         return api.content.create(
             publications, "Link", id=name, title="The hearing", remoteUrl=url
@@ -200,14 +210,14 @@ def test_every_translatable_type_has_the_record(portal):
         assert BEHAVIOR in types[name].behaviors, name
 
 
-def test_the_upgrade_gives_a_translatable_type_the_record(portal, videos):
+def test_the_upgrade_gives_a_translatable_type_the_record(portal, publications, videos):
     fti = api.portal.get_tool("portal_types")["Folder"]
     fti.manage_changeProperties(
         behaviors=tuple(b for b in fti.behaviors if b != BEHAVIOR)
     )
     translate_every_type(None)
     assert BEHAVIOR in fti.behaviors
-    translate.translate_item(videos, stub)
+    translated(publications, videos)
     assert fr(videos).title == "FR Videos"
 
 
@@ -225,7 +235,7 @@ def test_a_type_nobody_may_add_is_translated_all_the_same(
 ):
     """An item of it is in the default language, so each language has it, and
     what is in it."""
-    translate.translate_item(report, stub)
+    translated(publications, videos, report)
     assert fr(videos).portal_type == "Folder"
     assert fr(report).aq_parent == fr(videos)
     assert fr(videos).aq_parent == fr(publications)

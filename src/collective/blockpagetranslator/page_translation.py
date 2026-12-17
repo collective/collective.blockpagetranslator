@@ -132,7 +132,8 @@ def _read(
 ):
     """The translator (the site's unless given), the page's language, what
     each machine language (or each of `languages`) needs, and the languages
-    that need nothing; a person's blocks and fields are never planned.
+    that need nothing; a person's blocks and fields are never planned. A
+    language whose folder isn't translated yet is in neither: it waits.
     `again`: translate.plan. Read in the site: the sweep's thread has none,
     and outside a site there are no settings."""
 
@@ -145,6 +146,16 @@ def _read(
         planned, unwritten = {}, []
         for language in languages if languages is not None else machine_languages():
             if language == source:
+                continue
+            folder = translate.unwritten_folder(page, language)
+            if folder is not None:
+                # Left stale: its folder comes first (translate.py).
+                logger.info(
+                    "%s waits for %s to be translated into %s",
+                    "/".join(page.getPhysicalPath()),
+                    "/".join(folder.getPhysicalPath()),
+                    language,
+                )
                 continue
             plan = translate.plan(page, language, again=again)
             if plan.texts or follow.out_of_date(page, language):

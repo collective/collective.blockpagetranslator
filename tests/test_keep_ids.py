@@ -52,10 +52,12 @@ def test_the_record_holds_the_setting():
 
 def test_a_machine_translation_is_made_in_its_folder_s_translation(templates):
     footer = api.content.create(templates, "Document", id="footer", title="Footer")
+    # The folder first: what is in it waits for its translation, which keeps
+    # its id too.
+    translate.translate_item(templates, stub)
     translate.translate_item(footer, stub)
     fr = translate.translation_of(footer, "fr")
     assert path(fr) == "fr/templates/footer"
-    # The folder's translation was made for it, and keeps its id too.
     assert translate.translation_of(templates, "fr") == fr.__parent__
 
 

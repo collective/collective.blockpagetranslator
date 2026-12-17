@@ -51,12 +51,19 @@ alone. Only the site's machine-translated languages are made (settings.py).
 A translation is made with its source's id, as plone.app.multilingual makes
 it, and its record notes that id. In a language the site lists
 (settings.translated_ids) it is named from its translated title once, when
-its title is first written: so a folder made on the way to one of its items
-is named when it is translated itself, in any order. A later title doesn't
-rename it (its address stays), nor does one a person renamed; the items of a
-folder that keeps ids (ids.py) keep them.
+its title is first written. A later title doesn't rename it (its address
+stays), nor does one a person renamed, nor a folder's translation that already
+has items in it; the items of a folder that keeps ids (ids.py) keep them.
+
+**An item goes only into its folder's translation once that is written.**
+None is made on the way, empty and with its source's id: naming it later
+would move everything put in it meanwhile, in every language at once, in one
+transaction. An item whose folder's translation isn't written yet waits
+(FolderNotTranslated): the sweep goes breadth first, so the folder comes
+first, and an item whose folder failed is left stale until the folder is done.
 """
 
+from Acquisition import aq_base
 from Acquisition import aq_chain
 from Acquisition import aq_inner
 from Acquisition import aq_parent
@@ -87,6 +94,7 @@ from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.uuid.utils import uuidToObject
 from plone.dexterity.utils import iterSchemata
 from plone.base.interfaces import ILanguage
+from plone.base.interfaces import IPloneSiteRoot
 from plone.i18n.normalizer.interfaces import IURLNormalizer
 from plone.namedfile.interfaces import INamedField
 from plone.restapi.behaviors import IBlocks
@@ -320,8 +328,7 @@ def made_by_hand(obj) -> bool:
     person translated and linked to its source as its translation is theirs:
     it is never written to or moved. A language folder is translated as the
     home page (home.py), whatever it holds. One machine translation made
-    (its record has the id it was made with) is its own, though empty yet: a
-    folder made on the way to an item in it."""
+    (its record has the id it was made with) is its own, though empty yet."""
     if ILanguageRootFolder.providedBy(obj):
         return False
     record = _record(obj)
@@ -341,6 +348,42 @@ def translation_of(source, language: str):
     return ITranslationManager(source).get_translation(language)
 
 
+class FolderNotTranslated(LookupError):
+    """An item's folder has no translation written into the language yet:
+    the item waits for it (unwritten_folder)."""
+
+
+def _written(translation) -> bool:
+    """Whether a folder's translation has been written: a person's, or one
+    machine translation wrote. One made empty, with only the id it was made
+    with in its record, is not."""
+    if not IMachineTranslation.providedBy(translation) or made_by_hand(translation):
+        return True
+    return bool(set(_record(translation)) - {ID})
+
+
+def unwritten_folder(source, language: str):
+    """The folder above `source` whose translation into `language` it must go
+    in, when that isn't written yet (none, or one made empty); else None. The
+    folders passed over are expected_place's: those that are no source."""
+    folder = aq_parent(aq_inner(source))
+    while True:
+        if ILanguageRootFolder.providedBy(folder) or IPloneSiteRoot.providedBy(folder):
+            return None
+        if ITranslatable.providedBy(folder) and has_translation(folder, language):
+            return None if _written(translation_of(folder, language)) else folder
+        if is_source(folder):
+            return folder
+        folder = aq_parent(aq_inner(folder))
+
+
+def _not_translated(folder, language: str) -> FolderNotTranslated:
+    return FolderNotTranslated(
+        f"{'/'.join(folder.getPhysicalPath())} has no translation into "
+        f"{language} written yet: what is in it waits for it"
+    )
+
+
 def _translation(source, language: str, create: bool):
     """`source`'s translation into `language`. One made here takes its
     source's workflow state; add_translation copies its language-independent
@@ -350,13 +393,12 @@ def _translation(source, language: str, create: bool):
         return manager.get_translation(language)
     if not create:
         return None
-    folder = aq_parent(aq_inner(source))
-    if is_source(folder):
-        # Its folder's translation first, and so on up: plone.app.multilingual
-        # makes a translation in the nearest translated folder, so a folder
-        # with none yet would put it a level up (and its folder's would go
-        # higher still). Each language then has the same structure.
-        _translation(folder, language, create=True)
+    # plone.app.multilingual makes a translation in the nearest translated
+    # folder, so one whose folder has none would go a level up: refused, and
+    # never a folder made for it on the way (the module's docstring).
+    folder = unwritten_folder(source, language)
+    if folder is not None:
+        raise _not_translated(folder, language)
     manager.add_translation(language)
     # Got again: registering it may have renamed it (ids.py).
     translation = manager.get_translation(language)
@@ -375,8 +417,8 @@ def _page_field_is_machine(translation, key: str) -> bool | None:
     """Whether a page field of an existing translation is machine
     translation's to write: True when its text is what was written, False
     when a person's (changed since, or text never recorded), None when there's
-    nothing yet (no translation, or an empty field never written: a folder
-    made on the way to an item in it), as a block with no words is no one's."""
+    nothing yet (no translation, or an empty field never written), as a block
+    with no words is no one's."""
     if translation is None:
         return None
     name = key[len(PAGE_KEY) :]
@@ -629,7 +671,7 @@ def expected_place(source, language: str, create: bool):
         if is_source(folder):
             if not create:
                 return None, kept_id
-            return _translation(folder, language, create=True), kept_id
+            raise _not_translated(folder, language)
         if ILanguageRootFolder.providedBy(folder):
             raise LookupError(
                 f"{'/'.join(folder.getPhysicalPath())}: a language folder with "
@@ -654,7 +696,7 @@ def misplaced(source, translation, language: str) -> bool:
 
 def _place(source, translation, language: str):
     """`translation`, moved where its source's translation belongs
-    (expected_place), its folder's translation made first if it has none."""
+    (expected_place), which must have its folder's translation."""
     if not misplaced(source, translation, language):
         return translation
     parent, kept_id = expected_place(source, language, create=True)
@@ -686,6 +728,9 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
             refused.append(key)
         else:
             accepted[key] = translated
+    folder = unwritten_folder(source, language)
+    if folder is not None:
+        raise _not_translated(folder, language)
     translation = _translation(source, language, create=True)
     if not IMachineTranslation.providedBy(translation):
         raise LookupError(
@@ -812,18 +857,27 @@ def _share_file(source, translation) -> bool:
     return True
 
 
+def _holds_items(translation) -> bool:
+    """Whether `translation` is a folder with anything in it."""
+    return hasattr(aq_base(translation), "objectIds") and bool(translation.objectIds())
+
+
 def _name(source, translation, language: str):
     """`translation`, named from its title just translated, if its language's
     translations are (settings.translated_ids) and it still has the id it was
     made with. A name another item has takes a free one. A file or an image
     keeps its id (ids.named_by_its_file): it is its file's name, report.pdf,
-    and one named from its translated title would lose its extension."""
+    and one named from its translated title would lose its extension. A
+    folder's translation with items in it keeps its id too: renaming it would
+    move them all, in one transaction. A folder is translated before anything
+    goes in it, so only one made empty on the way, before that rule, has any."""
     record = _record(translation)
     if (
         language not in translated_ids()
         or keeps_ids(source)
         or named_by_its_file(source)
         or record.get(ID) != translation.getId()
+        or _holds_items(translation)
     ):
         return translation
     new_id = getUtility(IURLNormalizer).normalize(translation.title, locale=language)
