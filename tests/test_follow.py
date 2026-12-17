@@ -139,10 +139,17 @@ def test_a_moved_source_s_translation_moves_into_its_new_folder_s(sections):
     assert not follow.out_of_date(moved, "fr")
 
 
-def test_a_source_moved_where_the_folder_has_no_translation_yet(portal, sections):
+def test_a_source_moved_where_the_folder_has_no_translation_yet_waits_for_it(
+    portal, sections
+):
     _, _, page = sections
     three = api.content.create(portal["en"], "Document", id="three", title="Three")
     moved = api.content.move(page, three)
+    where = path(fr(moved))
+    with pytest.raises(translate.FolderNotTranslated, match="en/three"):
+        translate.translate_item(moved, stub)
+    assert path(fr(moved)) == where
+    translate.translate_item(three, stub)
     translate.translate_item(moved, stub)
     assert fr(moved).__parent__ == fr(three)
 
@@ -155,6 +162,7 @@ def test_in_a_folder_that_keeps_ids_a_renamed_source_s_translation_is_renamed(
     )
     templates.machine_translation = {"keep_ids": True}
     footer = make(templates, "footer", a=card("Footer"))
+    translate.translate_item(templates, stub)
     translate.translate_item(footer, stub)
     renamed = api.content.rename(footer, new_id="site-footer")
     assert follow.out_of_date(renamed, "fr")
@@ -231,8 +239,8 @@ def test_a_translation_with_a_block_a_person_added_is_not_rebuilt(page):
 
 
 def test_a_page_in_a_folder_is_in_the_folder_s_translation(portal):
-    # A folder is translated as any translatable item is, made on the way to a
-    # page in it, so the page's translation is at the same place.
+    # A folder is translated as any translatable item is, before what is in
+    # it, so the page's translation is at the same place.
     from plone.dexterity.utils import createContentInContainer
 
     # As an import makes it: the site's type rules would refuse it here, and
@@ -243,6 +251,7 @@ def test_a_page_in_a_folder_is_in_the_folder_s_translation(portal):
     lrf = api.portal.get_tool("portal_types")["LRF"]
     lrf.allowed_content_types = (*lrf.allowed_content_types, "Folder")
     page = make(folder, "inside", a=card("Inside"))
+    translate.translate_item(folder, stub)
     translate.translate_item(page, stub)
     assert fr(page).__parent__ == translate.translation_of(folder, "fr")
     assert not follow.out_of_date(page, "fr")

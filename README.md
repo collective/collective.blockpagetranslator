@@ -99,10 +99,15 @@ this translates whole pages, and keeps them translated.
   `collective.blockpagetranslator.translated_ids`, and each machine
   translation into it is renamed once, when its title is first translated:
   /en/about-us's French is /fr/a-propos, as a person renames a translation
-  plone.app.multilingual made with its source's id. A folder made on the way
-  to an item in it is named when it is translated itself, in any order. A
-  later title doesn't rename it, nor does one a person renamed; the items of
-  a folder that keeps ids keep them. A language not listed keeps the
+  plone.app.multilingual made with its source's id. A later title doesn't
+  rename it, nor does one a person renamed; the items of a folder that keeps
+  ids keep them.
+- **A folder is translated before anything in it.** An item goes only into
+  its folder's translation once that is written, never into one made empty
+  on the way: naming that later would move everything in it, in every
+  language, in one transaction. The sweep goes breadth first, so a folder
+  comes first; an item whose folder isn't translated yet (it failed, or ran
+  out of time) is left stale, and the log says which folder it waits for. A language not listed keeps the
   source's id (plone.app.multilingual drops a last part of two letters, as
   if it were a language: about-us → about).
 - **A translation follows its source, whatever changed it.** A site's

@@ -60,7 +60,20 @@ def portal(multilingual, monkeypatch):
 
 
 @pytest.fixture
-def extractor(portal):
+def folder(portal):
+    """Translated first, as the sweep does (what is in a folder waits for its
+    translation), and before the counting transform is registered: that one
+    exists only in memory, so a savepoint while it is registered would leave
+    it a ghost that can't be loaded again."""
+    folder = api.content.create(
+        portal["en"], "Document", id="publications", title="Publications"
+    )
+    translate.translate_item(folder, stub)
+    return folder
+
+
+@pytest.fixture
+def extractor(folder):
     """The site's only way from a PDF to text: the counting one."""
     tool = api.portal.get_tool("portal_transforms")
     for name in ("pdf_to_text", "pdf_to_html"):
@@ -72,10 +85,7 @@ def extractor(portal):
 
 
 @pytest.fixture
-def report(portal, extractor):
-    folder = api.content.create(
-        portal["en"], "Document", id="publications", title="Publications"
-    )
+def report(folder, extractor):
     item = api.content.create(folder, "File", id="report.pdf", title="Annual report")
     item.file = NamedBlobFile(
         b"%PDF-1.4 report", filename="report.pdf", contentType="application/pdf"

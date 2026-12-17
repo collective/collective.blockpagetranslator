@@ -54,9 +54,12 @@ def portal(multilingual, monkeypatch):
 
 @pytest.fixture
 def folder(portal):
-    return api.content.create(
+    # Translated first: what is in a folder waits for its translation.
+    folder = api.content.create(
         portal["en"], "Document", id="publications", title="Publications"
     )
+    translate.translate_item(folder, stub)
+    return folder
 
 
 @pytest.fixture
