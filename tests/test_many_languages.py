@@ -5,14 +5,18 @@ they were counted for, given back when nothing was translated."""
 
 from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import page_translation
+from collective.blockpagetranslator import setuphandlers
 from collective.blockpagetranslator import sweep
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator import translators
 from collective.blockpagetranslator.settings import MACHINE_LANGUAGES
+from collective.blockpagetranslator.settings import SIMULTANEOUS_CALLS
 from plone import api
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
 from plone.app.testing import setRoles
 from plone.app.testing import TEST_USER_ID
+from plone.registry.interfaces import IRegistry
+from zope.component import getUtility
 from zope.interface import alsoProvides
 
 import logging
@@ -154,3 +158,74 @@ def test_what_is_given_back_after_the_month_turned_leaves_the_new_month_alone(
     assert used(site) == 0
     monkeypatch.setattr(budget, "month", lambda: "2026-12")
     assert used(site) == 100
+
+
+class Concurrent:
+    """A translator that counts how many of its calls run at once."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = 0
+        self.most = 0
+
+    def __call__(self, htmls, source, target):
+        with self.lock:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        time.sleep(0.3)
+        with self.lock:
+            self.running -= 1
+        return translators.mark(htmls, f"{target}~")
+
+
+def test_calls_at_once_are_limited_by_the_site_s_setting(site, monkeypatch):
+    """Every language at once met Google's per-minute limit (403 User Rate
+    Limit Exceeded): the site says how many calls may run together."""
+    fake = Concurrent()
+    monkeypatch.setitem(translators.TRANSLATORS, "test", fake)
+    api.portal.set_registry_record(SIMULTANEOUS_CALLS, 1)
+    transaction.commit()
+
+    reports = translate_page(site, seconds=10)
+
+    assert set(reports) == {"fr", "de"}
+    assert fake.most == 1
+
+
+def test_with_no_limit_every_language_is_sent_at_once(site, monkeypatch):
+    fake = Concurrent()
+    monkeypatch.setitem(translators.TRANSLATORS, "test", fake)
+    getUtility(IRegistry)[SIMULTANEOUS_CALLS] = None  # empty: no limit
+    transaction.commit()
+
+    translate_page(site, seconds=10)
+
+    assert fake.most == 2
+
+
+def test_a_call_still_waiting_its_turn_at_the_deadline_is_never_sent(
+    site, languages, caplog
+):
+    """Sent after the deadline it would be billed for a result nobody uses:
+    it is left for the sweep, and what it was counted for given back."""
+    api.portal.set_registry_record(SIMULTANEOUS_CALLS, 1)
+    transaction.commit()
+    languages.held.update({"fr", "de"})
+
+    translate_page(site, seconds=1)
+    languages.release.set()
+    time.sleep(0.5)
+
+    assert len(languages.sent) == 1  # the one that had its turn
+    (sent,) = languages.sent.values()
+    assert used(site) == sent
+    assert "not sent by the deadline" in caplog.text
+
+
+def test_the_upgrade_limits_calls_to_three_and_keeps_the_site_s_settings(site):
+    registry = getUtility(IRegistry)
+    del registry.records[SIMULTANEOUS_CALLS]
+    setuphandlers.add_simultaneous_calls_record(None)
+    assert registry[SIMULTANEOUS_CALLS] == 3
+    assert registry["collective.blockpagetranslator.translator"] == "test"
+    assert registry[MACHINE_LANGUAGES] == ["fr", "de"]

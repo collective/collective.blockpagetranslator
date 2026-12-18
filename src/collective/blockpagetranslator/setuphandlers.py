@@ -5,6 +5,7 @@ and machine translation writes the record into it."""
 
 from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import languages
+from collective.blockpagetranslator.settings import SIMULTANEOUS_CALLS
 from collective.blockpagetranslator.settings import TRANSLATED_IDS
 from collections.abc import Callable
 from plone import api
@@ -72,6 +73,17 @@ def add_budget_record(context) -> None:
     if budget.SETTING not in registry:
         registry.records[budget.SETTING] = Record(
             field.Int(title="Characters a month", required=False)
+        )
+
+
+def add_simultaneous_calls_record(context) -> None:
+    """The 1007 → 1008 upgrade: at most 3 translator calls at once
+    (page_translation). Only this record: importing the registry again would
+    empty the site's translator and languages."""
+    registry = getUtility(IRegistry)
+    if SIMULTANEOUS_CALLS not in registry:
+        registry.records[SIMULTANEOUS_CALLS] = Record(
+            field.Int(title="Translator calls at once", required=False), 3
         )
 
 

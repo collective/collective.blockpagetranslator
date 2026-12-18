@@ -31,6 +31,7 @@ from collective.blockpagetranslator import follow
 from collective.blockpagetranslator import translate
 from collective.blockpagetranslator import wire
 from collective.blockpagetranslator.settings import machine_languages
+from collective.blockpagetranslator.settings import simultaneous_calls
 from collective.blockpagetranslator.settings import translator
 from collective.blockpagetranslator.translators import TranslatorError
 from concurrent.futures import ThreadPoolExecutor
@@ -47,8 +48,9 @@ from zope.globalrequest import setRequest
 from zope.interface import alsoProvides
 
 import logging
-import time
 import random
+import threading
+import time
 import transaction
 import Zope2
 
@@ -56,6 +58,23 @@ import Zope2
 logger = logging.getLogger("collective.blockpagetranslator")
 
 ATTEMPTS = 5
+
+# The translator calls running in this process, every page and language
+# together, limited by the site's setting (settings.simultaneous_calls): one
+# semaphore for each limit a site has had, made once.
+_CALLS: dict[int, threading.BoundedSemaphore] = {}
+_CALLS_LOCK = threading.Lock()
+
+
+class NotSent(Exception):
+    """A call still waiting its turn at its page's deadline: never sent."""
+
+
+def _calls(limit: int) -> threading.BoundedSemaphore:
+    with _CALLS_LOCK:
+        if limit not in _CALLS:
+            _CALLS[limit] = threading.BoundedSemaphore(limit)
+        return _CALLS[limit]
 # Before running again after a conflict: a random wait, longer each time, so
 # writers that met don't meet again at once.
 BACKOFF_SECONDS = 0.1
@@ -135,13 +154,14 @@ def _read(
     each machine language (or each of `languages`) needs, and the languages
     that need nothing; a person's blocks and fields are never planned. A
     language whose folder isn't translated yet is in neither: it waits.
-    `again`: translate.plan. Read in the site: the sweep's thread has none,
-    and outside a site there are no settings."""
+    `again`: translate.plan. Last, how many calls may run at once
+    (settings.simultaneous_calls). Read in the site: the sweep's thread has
+    none, and outside a site there are no settings."""
 
     def read(site):
         chosen = translate_text if translate_text is not None else translator()
         if chosen is None:
-            return None, None, {}, []
+            return None, None, {}, [], None
         page = _page(uid)
         source = ILanguage(page).get_language()
         planned, unwritten = {}, []
@@ -163,9 +183,28 @@ def _read(
                 planned[language] = plan
             else:
                 unwritten.append(language)
-        return chosen, source, planned, unwritten
+        return chosen, source, planned, unwritten, simultaneous_calls()
 
     return in_site(site_path, read, commit=False)
+
+
+def _limited(translate_text, limit: int | None, deadline: float):
+    """`translate_text`, each call waiting its turn among this process's
+    `limit` calls at once; a call whose turn hasn't come by `deadline`
+    raises NotSent, never sent. No limit: `translate_text` itself."""
+    if limit is None:
+        return translate_text
+    calls = _calls(limit)
+
+    def call(htmls, source, target):
+        if not calls.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise NotSent(target)
+        try:
+            return translate_text(htmls, source, target)
+        finally:
+            calls.release()
+
+    return call
 
 
 def _translate_all(
@@ -193,7 +232,15 @@ def _translate_all(
         done, _ = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
         for future in done:
             language = futures[future]
-            if future.exception() is not None:
+            if isinstance(future.exception(), NotSent):
+                failed[language] = future.exception()
+                logger.info(
+                    "translating %s into %s: not sent by the deadline, its turn "
+                    "among the calls at once didn't come; left for the sweep",
+                    uid,
+                    language,
+                )
+            elif future.exception() is not None:
                 failed[language] = future.exception()
                 logger.warning(
                     "translating %s into %s failed: %r",
@@ -280,7 +327,7 @@ def translate_page(
     `translate_text`, `languages` and `again` are for named pages
     (translate_pages.py): another translator than the site's, into those
     languages, its machine blocks sent again."""
-    translate_text, source, planned, unwritten = _read(
+    translate_text, source, planned, unwritten, limit = _read(
         site_path, uid, translate_text, languages, again
     )
     # A machine language with nothing to write is current: dated so, or a
@@ -303,7 +350,9 @@ def translate_page(
     counted_in = budget.month()
     if not _spend(site_path, uid, translate_text, planned):
         return {}
-    results, failed = _translate_all(translate_text, source, planned, uid, deadline)
+    results, failed = _translate_all(
+        _limited(translate_text, limit, deadline), source, planned, uid, deadline
+    )
     if failed and not budget.is_free(translate_text):
         _give_back(site_path, uid, planned, failed, counted_in)
     late = set(planned) - set(results) - set(failed)
