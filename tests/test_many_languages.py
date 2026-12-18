@@ -101,3 +101,56 @@ def test_a_late_language_leaves_the_others_written(site, languages, caplog):
     assert translation(site, "fr") is not None
     assert translation(site, "de") is None
     assert "de left for the sweep" in caplog.text
+
+
+def test_a_failed_language_s_characters_are_given_back(site, languages, caplog):
+    """Counted before sending, so the cap is never passed; given back when
+    the call fails, as Google bills nothing for it."""
+    languages.failing.add("de")
+    reports = translate_page(site, seconds=10)
+
+    assert set(reports) == {"fr"}
+    assert used(site) == languages.sent["fr"]
+    assert "gave back" in caplog.text
+
+
+def test_a_late_language_s_characters_are_kept(site, languages):
+    """A call still running at the deadline may yet finish, and be billed."""
+    languages.held.add("de")
+    translate_page(site, seconds=1)
+    languages.release.set()
+
+    fr = languages.sent["fr"]
+    assert used(site) == 2 * fr  # de sends as much as fr
+
+
+def test_a_call_that_failed_part_way_gives_back_only_what_it_never_sent(
+    site, languages, monkeypatch
+):
+    """A call made of several requests can fail after Google took (and
+    billed) the first: its error says how much was sent."""
+
+    def partly(htmls, source, target):
+        if target == "de":
+            raise translators.TranslatorError("second request refused", sent=2)
+        return languages(htmls, source, target)
+
+    monkeypatch.setitem(translators.TRANSLATORS, "test", partly)
+    translate_page(site, seconds=10)
+
+    assert used(site) == languages.sent["fr"] + 2
+
+
+def test_what_is_given_back_after_the_month_turned_leaves_the_new_month_alone(
+    site, monkeypatch
+):
+    transaction.begin()
+    assert budget.spend(site, 100)
+    transaction.commit()
+    monkeypatch.setattr(budget, "month", lambda: "2027-01")
+    budget.refund(site, 100, "2026-12")
+    transaction.commit()
+
+    assert used(site) == 0
+    monkeypatch.setattr(budget, "month", lambda: "2026-12")
+    assert used(site) == 100

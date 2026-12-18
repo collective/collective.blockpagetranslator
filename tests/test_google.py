@@ -62,6 +62,20 @@ def test_google_s_translation_llm_is_the_same_call_naming_its_model(google):
     assert request["headers"]["X-Goog-Api-Key"] == KEY
 
 
+def test_a_call_refused_part_way_says_what_google_had_taken(google):
+    """Two requests, the second refused: the first's characters are billed,
+    and the error says so, so the budget gives back only the rest."""
+    first = "<p>" + "a" * 4990 + "</p>"
+    google.reply(200, {"data": {"translations": [{"translatedText": "<p>fr</p>"}]}})
+    google.error(400, "Bad Request")
+
+    with pytest.raises(translators.TranslatorError) as raised:
+        translators.google([first, "<p>Two</p>"], "en", "fr", key=KEY)
+
+    assert len(google.requests) == 2
+    assert raised.value.sent == len(first)
+
+
 def test_traditional_chinese_for_hong_kong_is_asked_for_as_google_names_it(google):
     """Plone's zh-hk has no code of its own at Google: its Traditional
     Chinese is zh-TW (cloud.google.com/translate/docs/languages)."""

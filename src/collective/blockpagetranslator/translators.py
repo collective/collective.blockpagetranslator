@@ -18,7 +18,13 @@ logger = logging.getLogger("collective.blockpagetranslator")
 
 
 class TranslatorError(Exception):
-    """The translator could not translate the texts it was given."""
+    """The translator could not translate the texts it was given. `sent`:
+    the characters of them Google had already taken (and bills) when it
+    failed, a call of several requests failing part way."""
+
+    def __init__(self, message: str, *, sent: int = 0):
+        super().__init__(message)
+        self.sent = sent
 
 
 def _first_text(element):
@@ -200,8 +206,13 @@ def google(
     source = GOOGLE_LANGUAGE_CODES.get(source, source)
     target = GOOGLE_LANGUAGE_CODES.get(target, target)
     out: list[str] = []
+    sent = 0
     for texts in _requests(htmls):
-        out += _google_request(texts, source, target, key, model)
+        try:
+            out += _google_request(texts, source, target, key, model)
+        except TranslatorError as error:
+            raise TranslatorError(str(error), sent=sent) from error
+        sent += sum(len(text) for text in texts)
     return out
 
 

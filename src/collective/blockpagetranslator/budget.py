@@ -2,8 +2,9 @@
 `monthly_characters` (the site's registry; empty, no cap) characters sent in
 a calendar month (UTC; Google bills by Pacific time, so the turn can be a few
 hours off). The count is kept in the site, and taken before each send, in a
-transaction of its own (page_translation): a call that then fails has still
-counted, so it errs towards stopping early, never towards spending more.
+transaction of its own (page_translation), so the cap is never passed. What a
+call that then failed never sent is given back (refund); a call still running
+at its page's deadline keeps its count, as it may yet be billed.
 
 A translator marked `free` (the stub) is neither counted nor capped; any
 other is, whatever it is.
@@ -59,3 +60,15 @@ def spend(site, characters: int) -> bool:
         return False
     IAnnotations(site)[COUNT] = PersistentMapping(month=month(), characters=total)
     return True
+
+
+def refund(site, characters: int, counted_in: str) -> None:
+    """Take back `characters` counted in the month `counted_in` and never
+    sent. Nothing, once the month has turned: the new month's count is its
+    own. Never below 0: the count can have been reset by hand meanwhile.
+    Commits with the caller's transaction."""
+    if counted_in != month():
+        return
+    IAnnotations(site)[COUNT] = PersistentMapping(
+        month=counted_in, characters=max(0, used(site) - characters)
+    )

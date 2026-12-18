@@ -32,6 +32,7 @@ from collective.blockpagetranslator import translate
 from collective.blockpagetranslator import wire
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
+from collective.blockpagetranslator.translators import TranslatorError
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
@@ -169,13 +170,13 @@ def _read(
 
 def _translate_all(
     translate_text, source: str, planned: dict, uid: str, deadline: float
-) -> tuple[dict, set[str]]:
+) -> tuple[dict, dict[str, BaseException]]:
     """Every language's texts at once, each language in one call: the results
-    of those done by `deadline`, and the languages whose call failed. A
-    language in neither was late. A language with nothing to send (a page
-    that is only made) has an empty result."""
+    of those done by `deadline`, and each language whose call failed, with
+    its error. A language in neither was late. A language with nothing to
+    send (a page that is only made) has an empty result."""
     results = {language: [] for language, plan in planned.items() if not plan.texts}
-    failed: set[str] = set()
+    failed: dict[str, BaseException] = {}
     sending = {language: plan for language, plan in planned.items() if plan.texts}
     if not sending:
         return results, failed
@@ -193,7 +194,7 @@ def _translate_all(
         for future in done:
             language = futures[future]
             if future.exception() is not None:
-                failed.add(language)
+                failed[language] = future.exception()
                 logger.warning(
                     "translating %s into %s failed: %r",
                     uid,
@@ -207,12 +208,15 @@ def _translate_all(
     return results, failed
 
 
+def _characters(plan) -> int:
+    """What `plan` sends, as the budget counts it."""
+    return sum(wire.size(html) for _, html in plan.texts)
+
+
 def _spend(site_path: str, uid: str, translate_text, planned: dict) -> bool:
     """Count what is about to be sent against the site's monthly budget
     (budget.py); False, and logged, when it would pass the cap."""
-    characters = sum(
-        wire.size(html) for plan in planned.values() for _, html in plan.texts
-    )
+    characters = sum(_characters(plan) for plan in planned.values())
     if not characters or budget.is_free(translate_text):
         return True
     if in_site(site_path, lambda site: budget.spend(site, characters), commit=True):
@@ -224,6 +228,37 @@ def _spend(site_path: str, uid: str, translate_text, planned: dict) -> bool:
         budget.SETTING,
     )
     return False
+
+
+def _give_back(
+    site_path: str,
+    uid: str,
+    planned: dict,
+    failed: dict[str, BaseException],
+    counted_in: str,
+) -> None:
+    """Give back what the failed languages were counted for and never sent:
+    a TranslatorError says what Google had taken before it failed (`sent`);
+    any other error, nothing."""
+    unsent = {
+        language: _characters(planned[language])
+        - (error.sent if isinstance(error, TranslatorError) else 0)
+        for language, error in failed.items()
+    }
+    characters = sum(unsent.values())
+    if not characters:
+        return
+    in_site(
+        site_path,
+        lambda site: budget.refund(site, characters, counted_in),
+        commit=True,
+    )
+    logger.info(
+        "translating %s: gave back %d characters never sent (%s)",
+        uid,
+        characters,
+        ", ".join(f"{language} {n}" for language, n in sorted(unsent.items())),
+    )
 
 
 def translate_page(
@@ -265,10 +300,13 @@ def translate_page(
         )
     if not planned:
         return dated
+    counted_in = budget.month()
     if not _spend(site_path, uid, translate_text, planned):
         return {}
     results, failed = _translate_all(translate_text, source, planned, uid, deadline)
-    late = set(planned) - set(results) - failed
+    if failed and not budget.is_free(translate_text):
+        _give_back(site_path, uid, planned, failed, counted_in)
+    late = set(planned) - set(results) - set(failed)
     if late:
         # What came back in time is written: a slow language costs only itself.
         logger.warning(
