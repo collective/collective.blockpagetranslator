@@ -9,8 +9,10 @@ The environment holds only what is the process's: the sweep's chain
 
 from collective.blockpagetranslator import wire
 from collective.blockpagetranslator.translators import KEYED
+from collective.blockpagetranslator.translators import MODELS
 from collective.blockpagetranslator.translators import TRANSLATORS
 from functools import partial
+from importlib.metadata import version
 from plone.registry.interfaces import IRegistry
 from zope.component import queryUtility
 
@@ -25,6 +27,9 @@ MACHINE_LANGUAGES = f"{PREFIX}.machine_languages"
 TRANSLATED_IDS = f"{PREFIX}.translated_ids"
 SIMULTANEOUS_CALLS = f"{PREFIX}.simultaneous_calls"
 GOOGLE_KEY = "plone.google_translation_key"
+# This package's release: part of translator_id, so a new one tries again what
+# the last couldn't translate.
+VERSION = version("collective.blockpagetranslator")
 
 
 def _registry():
@@ -65,8 +70,12 @@ def by_name(name: str):
         # A partial keeps none of its function's attributes (knows, free).
         keyed.knows = getattr(TRANSLATORS[name], "knows", None)
         keyed.free = getattr(TRANSLATORS[name], "free", False)
-        return wire.compacting(keyed)
-    return wire.compacting(TRANSLATORS[name])
+        chosen = wire.compacting(keyed)
+    else:
+        chosen = wire.compacting(TRANSLATORS[name])
+    # What it gives up a translation as (translate.apply's `failed`).
+    chosen.id = translator_id(name)
+    return chosen
 
 
 def translator():
@@ -108,3 +117,18 @@ def translated_ids() -> list[str]:
     translated titles (translate.py); the others keep their source's id."""
     registry = _registry()
     return list(registry[TRANSLATED_IDS] or []) if registry is not None else []
+
+
+def translator_id(name: str | None = None) -> str:
+    """Who machine-translates: the translator `name` (the site's unless
+    given), the model it asks for, and this package's release. A translation
+    it couldn't make is given up (translate.apply's `failed`) by this id, and
+    tried again once the site's is another. Google gives no version of its
+    models, only their names: a model improved behind the same name is tried
+    again with translate_pages."""
+    if name is None:
+        registry = _registry()
+        name = registry[TRANSLATOR] if registry is not None else None
+        if not name:
+            raise LookupError(f"{TRANSLATOR} is empty: no translator, so no id")
+    return f"{name} {MODELS[name]} {VERSION}"

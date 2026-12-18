@@ -7,6 +7,7 @@ from collective.blockpagetranslator import budget
 from collective.blockpagetranslator import languages
 from collective.blockpagetranslator.settings import SIMULTANEOUS_CALLS
 from collective.blockpagetranslator.settings import TRANSLATED_IDS
+from collective.blockpagetranslator.translate import GIVEN_UP_BY
 from collections.abc import Callable
 from plone import api
 from plone.app.multilingual.interfaces import ILanguageIndependentFieldsManager
@@ -46,6 +47,7 @@ def post_install(context) -> None:
     """The profile's post handler: the record behavior, and each language's
     folder in the language workflow (languages.py) in the state it had."""
     add_record_behavior(context)
+    add_given_up_column(context)
     languages.use_language_workflow(context)
 
 
@@ -74,6 +76,16 @@ def add_budget_record(context) -> None:
         registry.records[budget.SETTING] = Record(
             field.Int(title="Characters a month", required=False)
         )
+
+
+def add_given_up_column(context) -> None:
+    """The 1008 → 1009 upgrade, and on install: the catalog's column of who
+    gave up translating each translation (translate.given_up_by), so the sweep
+    tries again what another translator gave up. Empty on every brain until
+    its object is next indexed, as nothing was given up before it."""
+    catalog = api.portal.get_tool("portal_catalog")
+    if GIVEN_UP_BY not in catalog.schema():
+        catalog.addColumn(GIVEN_UP_BY)
 
 
 def add_simultaneous_calls_record(context) -> None:

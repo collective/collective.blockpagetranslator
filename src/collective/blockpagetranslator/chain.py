@@ -146,9 +146,10 @@ def send(site_path: str, step: Step | None = None) -> None:
         return
     pages = (step or {}).get("pages")
     logger.info(
-        "batch on %s: %d translated, %d remaining%s",
+        "batch on %s: %d translated, %d given up, %d remaining%s",
         site_path,
         len(outcome["translated"]),
+        len(outcome.get("given_up", [])),
         len(outcome["remaining"]),
         "" if pages is None else f" of the {len(pages)} it was given",
     )
@@ -334,7 +335,12 @@ def _next(site_path: str, step: Step, outcome: dict) -> Step | None:
     again, never hide those behind them. After a pass that translated
     something, another one takes what is still stale; one that translated
     nothing would only fail again."""
-    progress = step.get("progress", False) or bool(outcome["translated"])
+    # A page given up is done with too: written, and not stale again.
+    progress = (
+        step.get("progress", False)
+        or bool(outcome["translated"])
+        or bool(outcome.get("given_up"))
+    )
     scanned = step.get("pages") is None
     after = outcome.get("after") if scanned else step.get("after")
     if outcome["left"]:

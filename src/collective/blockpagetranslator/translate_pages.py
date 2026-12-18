@@ -140,6 +140,7 @@ def translate_pages(
 ) -> dict:
     """Translate `pages` (paths in the site) with `translator`. Returns
     `{"translated": {page: [languages]}, "failed": {page: [languages]},
+    "given_up": {page: [languages]} (translate.apply's `failed`),
     "pages": {page: characters}, "characters": n, "cost": dollars,
     "over_cap": bool, "left": this month's budget before the run, or None}`;
     raises Refused, with nothing sent, when it can't be
@@ -149,7 +150,7 @@ def translate_pages(
     )
     if dry_run:
         return _outcome(sizes, max_characters, translated={}, failed={}, left=left)
-    translated, failed = {}, {}
+    translated, failed, given_up = {}, {}, {}
     try:
         with sweep.held(site_path):
             for page_path, uid in zip(pages, uids, strict=True):
@@ -162,16 +163,32 @@ def translate_pages(
                     languages=languages,
                     again=True,
                 )
-                done = [code for code in languages if code in reports]
+                done = [
+                    code
+                    for code in languages
+                    if code in reports and "given_up" not in reports[code]
+                ]
+                gave_up = [
+                    code
+                    for code in languages
+                    if code in reports and "given_up" in reports[code]
+                ]
                 missed = [code for code in languages if code not in reports]
                 if done:
                     translated[page_path] = done
+                if gave_up:
+                    given_up[page_path] = gave_up
                 if missed:
                     failed[page_path] = missed
     except sweep.SiteBusy:
         raise Refused("a sweep is translating this site: try again shortly") from None
     return _outcome(
-        sizes, max_characters, translated=translated, failed=failed, left=left
+        sizes,
+        max_characters,
+        translated=translated,
+        failed=failed,
+        given_up=given_up,
+        left=left,
     )
 
 

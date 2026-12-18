@@ -33,6 +33,8 @@ from collective.blockpagetranslator import wire
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import simultaneous_calls
 from collective.blockpagetranslator.settings import translator
+from collective.blockpagetranslator.translators import TranslatorAccountError
+from collective.blockpagetranslator.translators import TranslatorBusy
 from collective.blockpagetranslator.translators import TranslatorError
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait
@@ -160,14 +162,16 @@ def _read(
     each machine language (or each of `languages`) needs, and the languages
     that need nothing; a person's blocks and fields are never planned. A
     language whose folder isn't translated yet is in neither: it waits.
-    `again`: translate.plan. Last, how many calls may run at once
-    (settings.simultaneous_calls). Read in the site: the sweep's thread has
-    none, and outside a site there are no settings."""
+    `again`: translate.plan. Then how many calls may run at once
+    (settings.simultaneous_calls), the translator's id (what it gives a
+    translation up as: settings.translator_id), and the page's path. Read in
+    the site: the sweep's thread has none, and outside a site there are no
+    settings."""
 
     def read(site):
         chosen = translate_text if translate_text is not None else translator()
         if chosen is None:
-            return None, None, {}, [], None
+            return None, None, {}, [], None, None, None
         page = _page(uid)
         source = ILanguage(page).get_language()
         planned, unwritten = {}, []
@@ -200,7 +204,15 @@ def _read(
                 planned[language] = plan
             else:
                 unwritten.append(language)
-        return chosen, source, planned, unwritten, simultaneous_calls()
+        return (
+            chosen,
+            source,
+            planned,
+            unwritten,
+            simultaneous_calls(),
+            chosen.id,
+            "/".join(page.getPhysicalPath()),
+        )
 
     return in_site(site_path, read, commit=False)
 
@@ -376,6 +388,31 @@ def _give_back(
     )
 
 
+def _given_up(
+    path: str, planned: dict, failed: dict[str, BaseException], results: dict, by: str
+) -> dict[str, dict]:
+    """The languages the translator couldn't translate the page into, given
+    up: each failed with a TranslatorError that isn't for now (busy) or the
+    account's. Their results are the source's own words (translate.apply's
+    `failed`), added to `results`; their records, returned by language.
+    Tried again when the page changes, or another translator is the site's."""
+    records = {}
+    for language, error in sorted(failed.items()):
+        if not isinstance(error, TranslatorError) or isinstance(error, TranslatorBusy):
+            continue
+        results[language] = [html for _, html in planned[language].texts]
+        records[language] = {"by": by, "error": str(error)}
+        logger.warning(
+            "translating %s into %s: giving up until the page changes or "
+            "another translator is the site's (%s): %s",
+            path,
+            language,
+            by,
+            error,
+        )
+    return records
+
+
 def translate_page(
     site_path: str,
     uid: str,
@@ -395,7 +432,7 @@ def translate_page(
     `translate_text`, `languages` and `again` are for named pages
     (translate_pages.py): another translator than the site's, into those
     languages, its machine blocks sent again."""
-    translate_text, source, planned, unwritten, limit = _read(
+    translate_text, source, planned, unwritten, limit, by, path = _read(
         site_path, uid, translate_text, languages, again
     )
     # A machine language with nothing to write is current: dated so, or a
@@ -422,6 +459,11 @@ def translate_page(
     results, failed = _translate_all(limited, turns, source, planned, uid, deadline)
     if failed and not budget.is_free(translate_text):
         _give_back(site_path, uid, planned, failed, counted_in)
+    for error in failed.values():
+        if isinstance(error, TranslatorAccountError):
+            # Every page would fail the same: the caller stops (sweep.batch).
+            raise error
+    given_up = _given_up(path, planned, failed, results, by)
     late = set(planned) - set(results) - set(failed)
     if late:
         # What came back in time is written: a slow language costs only itself.
@@ -437,7 +479,9 @@ def translate_page(
     def write(site):
         page = _page(uid)
         return {
-            language: translate.apply(page, language, planned[language], texts)
+            language: translate.apply(
+                page, language, planned[language], texts, given_up.get(language)
+            )
             for language, texts in results.items()
         }
 

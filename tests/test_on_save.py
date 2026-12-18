@@ -77,6 +77,7 @@ def site(multilingual_functional, monkeypatch, chains):
 
 def use(monkeypatch, translator):
     monkeypatch.setitem(translators.TRANSLATORS, "test", translator)
+    monkeypatch.setitem(translators.MODELS, "test", "test")
     return translator
 
 

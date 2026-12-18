@@ -30,6 +30,17 @@ class TranslatorError(Exception):
         self.sent = sent
 
 
+class TranslatorBusy(TranslatorError):
+    """The translator said, or plainly was, unavailable for now: a rate limit,
+    an unavailable service, no connection. The same texts may well translate
+    later."""
+
+
+class TranslatorAccountError(TranslatorError):
+    """The translator refused the account, not the texts (a key not valid,
+    blocked or not allowed the API): every page would fail the same way."""
+
+
 def _first_text(element):
     """The element at any depth whose text comes first, or None."""
     if element.text and element.text.strip():
@@ -80,7 +91,15 @@ GOOGLE_MAX_TEXTS = 128
 GOOGLE_MAX_CHARACTERS = 5000
 # Tries per request; a rate limit or a server error waits and tries again.
 GOOGLE_ATTEMPTS = 4
-GOOGLE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+# Only what says "later" is tried again: a rate limit, and 503, "temporarily
+# unable to handle the request" (RFC 9110). A 500 says only that Google
+# failed: it can fail on the same texts every time (an LLM translation that
+# always fails), so it is never assumed to pass.
+GOOGLE_TEMPORARY_STATUSES = frozenset({503})
+# The account's problems, not the texts': a key that isn't valid (400 with
+# this reason), no credentials (401), a key blocked or not allowed the API
+# (a 403 that isn't a rate limit).
+GOOGLE_ACCOUNT_REASONS = frozenset({"API_KEY_INVALID", "keyInvalid"})
 # Google's v2 answers a rate limit with 403 too, its reason saying so; any
 # other 403 (a blocked or restricted key) is refused at once.
 GOOGLE_RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
@@ -326,20 +345,37 @@ def _requests(htmls: list[str]) -> list[list[str]]:
     return groups
 
 
+# How much of an answer that isn't Google's JSON (a proxy's error page) a
+# message carries: enough to recognise it.
+GOOGLE_RAW_ERROR_CHARACTERS = 300
+
+
 def _error_details(error: urllib.error.HTTPError) -> tuple[str, set[str]]:
-    """Google's message for an error answer (or its status's reason), and
-    the reasons it gives."""
+    """Everything Google's error answer says, for the log: its message, status,
+    reasons and details; or, for an answer that isn't Google's JSON, its text.
+    And the reasons it gives."""
+    raw = error.read()
     try:
-        answer = json.loads(error.read())["error"]
+        answer = json.loads(raw)["error"]
         message = answer["message"]
     except (ValueError, KeyError, TypeError):
-        return str(error.reason), set()
+        text = " ".join(raw.decode("utf-8", "replace").split())
+        said = text[:GOOGLE_RAW_ERROR_CHARACTERS] or str(error.reason)
+        return f"{said} (not Google's JSON)", set()
     reasons = {
         item["reason"]
-        for item in answer.get("errors", [])
+        for item in [*answer.get("errors", []), *answer.get("details", [])]
         if isinstance(item, dict) and "reason" in item
     }
-    return message, reasons
+    said = [message]
+    if answer.get("status"):
+        said.append(f"status {answer['status']}")
+    if reasons:
+        said.append(f"reasons {', '.join(sorted(reasons))}")
+    if answer.get("details"):
+        details = json.dumps(answer["details"], ensure_ascii=False, sort_keys=True)
+        said.append(f"details {details}")
+    return "; ".join(said), reasons
 
 
 def _retry_after(error: urllib.error.HTTPError) -> float | None:
@@ -370,19 +406,41 @@ def _refused(error: urllib.error.HTTPError, waited: float) -> tuple[str, float |
     rate_limited = error.code == 429 or (
         error.code == 403 and bool(reasons & GOOGLE_RATE_LIMIT_REASONS)
     )
-    if error.code not in GOOGLE_RETRY_STATUSES and not rate_limited:
-        raise TranslatorError(f"Google Translate refused: {problem}") from None
+    if (
+        error.code in (401, 403) and not rate_limited
+    ) or reasons & GOOGLE_ACCOUNT_REASONS:
+        raise TranslatorAccountError(
+            f"Google Translate refused the account: {problem}"
+        ) from None
+    if error.code not in GOOGLE_TEMPORARY_STATUSES and not rate_limited:
+        raise TranslatorError(f"Google Translate failed: {problem}") from None
     if not rate_limited:
         return problem, None
     asked = _retry_after(error)
     if asked is None:
         logger.info("google: rate limited with no Retry-After (%s)", problem)
     elif waited + asked > GOOGLE_MAX_RETRY_AFTER_SECONDS:
-        raise TranslatorError(
+        raise TranslatorBusy(
             f"Google Translate is rate limited and asked to wait {asked:g}s, "
             f"more than a page can: {problem}"
         ) from None
     return problem, asked
+
+
+def _model_name(model: str) -> str:
+    """A model's name, after its path's `/models/`: Google may answer with the
+    project's number where it was asked with any id."""
+    return model.split("/models/", 1)[-1]
+
+
+def _check_model(asked: str, translations: list[dict]) -> None:
+    """Log a translation Google made with another model than `asked`: written
+    as it is (it is a translation), but the site's translator id
+    (settings.translator_id) names the model asked for."""
+    answered = {item["model"] for item in translations if "model" in item}
+    for model in sorted(answered):
+        if _model_name(model) != _model_name(asked):
+            logger.warning("google: asked for model %s, answered by %s", asked, model)
 
 
 def _google_request(
@@ -420,9 +478,16 @@ def _google_request(
         except urllib.error.HTTPError as error:
             problem, asked = _refused(error, waited)
         except (urllib.error.URLError, TimeoutError) as error:
-            problem = str(getattr(error, "reason", error))
+            reason = getattr(error, "reason", error)
+            if isinstance(reason, TimeoutError):
+                # Sent, and no answer in time: Google may time out on these
+                # texts every time, as it may fail on them.
+                raise TranslatorError(
+                    f"Google Translate didn't answer in {GOOGLE_TIMEOUT_SECONDS}s"
+                ) from None
+            problem = str(reason)
         if attempt == GOOGLE_ATTEMPTS:
-            raise TranslatorError(
+            raise TranslatorBusy(
                 f"Google Translate failed {attempt} times, last: {problem}"
             )
         if asked is not None:
@@ -446,6 +511,8 @@ def _google_request(
             f"Google Translate answered {len(translated)} translations "
             f"for {len(texts)} texts"
         )
+    if model is not None:
+        _check_model(model, payload["data"]["translations"])
     logger.info(
         "google: %d text(s), %d characters, %s to %s",
         len(texts),
@@ -470,7 +537,7 @@ def google(
         try:
             out += _google_request(texts, source, target, key, model)
         except TranslatorError as error:
-            raise TranslatorError(str(error), sent=sent) from error
+            raise type(error)(str(error), sent=sent) from error
         sent += sum(len(text) for text in texts)
     return out
 
@@ -494,5 +561,8 @@ def google_llm(htmls: list[str], source: str, target: str, *, key: str) -> list[
 google_llm.knows = _google_knows
 
 TRANSLATORS = {"stub": stub, "google": google, "google-llm": google_llm}
+# The model each asks for (settings.translator_id). Google's v2 is sent none
+# for its standard model, whatever that is.
+MODELS = {"stub": "stub", "google": "standard", "google-llm": GOOGLE_LLM_MODEL}
 # The translators that need the site's Google key.
 KEYED = frozenset({"google", "google-llm"})

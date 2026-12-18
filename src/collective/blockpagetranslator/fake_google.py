@@ -46,9 +46,18 @@ class FakeGoogle:
         with self.lock:
             self.replies.append((status, payload, headers or {}))
 
-    def error(self, status: int, message: str, headers: dict | None = None) -> None:
-        """Answer the next request with an error, as Google writes one."""
-        self.reply(status, {"error": {"code": status, "message": message}}, headers)
+    def error(
+        self, code: int, message: str, headers: dict | None = None, **more
+    ) -> None:
+        """Answer the next request with an error, as Google writes one; `more`,
+        the error's other fields (status, errors, details)."""
+        self.reply(code, {"error": {"code": code, "message": message, **more}}, headers)
+
+    def reply_raw(self, status: int, body: bytes) -> None:
+        """Answer the next request with `body` as it is, not as JSON: what a
+        proxy in front of Google may send."""
+        with self.lock:
+            self.replies.append((status, body, {}))
 
     def start(self) -> "FakeGoogle":
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -105,11 +114,14 @@ class FakeGoogle:
                     )
                 else:
                     status, payload, headers = fake._answer(body)
-                data = json.dumps(payload).encode()
+                raw = isinstance(payload, bytes)
+                data = payload if raw else json.dumps(payload).encode()
                 self.send_response(status)
                 for name, value in headers.items():
                     self.send_header(name, value)
-                self.send_header("Content-Type", "application/json")
+                self.send_header(
+                    "Content-Type", "text/html" if raw else "application/json"
+                )
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
