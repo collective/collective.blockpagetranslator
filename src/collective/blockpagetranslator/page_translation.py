@@ -169,14 +169,16 @@ def _read(
 
 def _translate_all(
     translate_text, source: str, planned: dict, uid: str, deadline: float
-) -> dict:
-    """Every language's texts at once, each language in one call; the results
-    of those done by `deadline`. A language with nothing to send (a page that
-    is only made) has an empty result."""
+) -> tuple[dict, set[str]]:
+    """Every language's texts at once, each language in one call: the results
+    of those done by `deadline`, and the languages whose call failed. A
+    language in neither was late. A language with nothing to send (a page
+    that is only made) has an empty result."""
     results = {language: [] for language, plan in planned.items() if not plan.texts}
+    failed: set[str] = set()
     sending = {language: plan for language, plan in planned.items() if plan.texts}
     if not sending:
-        return results
+        return results, failed
     # Not a `with`: leaving one waits for every call, and a call still
     # running at the deadline is left to finish on its own, its result unused.
     pool = ThreadPoolExecutor(max_workers=len(sending))
@@ -191,6 +193,7 @@ def _translate_all(
         for future in done:
             language = futures[future]
             if future.exception() is not None:
+                failed.add(language)
                 logger.warning(
                     "translating %s into %s failed: %r",
                     uid,
@@ -201,7 +204,7 @@ def _translate_all(
                 results[language] = future.result()
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    return results
+    return results, failed
 
 
 def _spend(site_path: str, uid: str, translate_text, planned: dict) -> bool:
@@ -264,14 +267,15 @@ def translate_page(
         return dated
     if not _spend(site_path, uid, translate_text, planned):
         return {}
-    results = _translate_all(translate_text, source, planned, uid, deadline)
-    if time.monotonic() > deadline:
+    results, failed = _translate_all(translate_text, source, planned, uid, deadline)
+    late = set(planned) - set(results) - failed
+    if late:
+        # What came back in time is written: a slow language costs only itself.
         logger.warning(
             "translating %s ran out of time: %s left for the sweep",
             uid,
-            ", ".join(sorted(planned)),
+            ", ".join(sorted(late)),
         )
-        return dated
     if not results:
         # Each failed call is logged where it failed (_translate_all).
         return dated
