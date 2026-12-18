@@ -3,6 +3,9 @@ translated HTML, in the same order (translate.Translator). A translator that
 can't translate raises: nothing is written, and the page stays stale for the
 sweep."""
 
+from datetime import datetime
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from lxml import html as lxml_html
 
 import json
@@ -82,6 +85,10 @@ GOOGLE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 # other 403 (a blocked or restricted key) is refused at once.
 GOOGLE_RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 GOOGLE_TIMEOUT_SECONDS = 30
+# The longest a call waits for a rate limit, Retry-After's and its own waits
+# together: less than a sweep page's PAGE_SECONDS (60). A call asleep past its
+# page's deadline would still send when it woke, billed for a result unused.
+GOOGLE_MAX_RETRY_AFTER_SECONDS = 50
 # A site's language that Google knows by another code: Plone's zh-hk is
 # Traditional Chinese, which Google's v2 names zh-TW
 # (https://cloud.google.com/translate/docs/languages).
@@ -130,6 +137,22 @@ def _error_details(error: urllib.error.HTTPError) -> tuple[str, set[str]]:
     return message, reasons
 
 
+def _retry_after(error: urllib.error.HTTPError) -> float | None:
+    """The seconds Google's Retry-After asks for (RFC 9110: seconds, or an
+    HTTP date), or None without one."""
+    value = error.headers.get("Retry-After") if error.headers is not None else None
+    if value is None:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        raise TranslatorError(f"Google Translate sent an unreadable Retry-After: {value!r}") from None
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
 def _google_request(
     texts: list[str], source: str, target: str, key: str, model: str | None
 ) -> list[str]:
@@ -143,7 +166,9 @@ def _google_request(
     if model is not None:
         request_body["model"] = model
     body = json.dumps(request_body).encode()
+    waited = 0.0
     for attempt in range(1, GOOGLE_ATTEMPTS + 1):
+        asked: float | None = None
         request = urllib.request.Request(  # noqa: S310 (Google's URL, or a test's)
             url,
             data=body,
@@ -163,17 +188,34 @@ def _google_request(
         except urllib.error.HTTPError as error:
             message, reasons = _error_details(error)
             problem = f"{error.code} {message}"
-            rate_limited = error.code == 403 and reasons & GOOGLE_RATE_LIMIT_REASONS
+            rate_limited = error.code == 429 or (
+                error.code == 403 and bool(reasons & GOOGLE_RATE_LIMIT_REASONS)
+            )
             if error.code not in GOOGLE_RETRY_STATUSES and not rate_limited:
                 raise TranslatorError(f"Google Translate refused: {problem}") from None
+            if rate_limited:
+                asked = _retry_after(error)
+                if asked is None:
+                    logger.info("google: rate limited with no Retry-After (%s)", problem)
+                elif waited + asked > GOOGLE_MAX_RETRY_AFTER_SECONDS:
+                    raise TranslatorError(
+                        f"Google Translate is rate limited and asked to wait {asked:g}s, "
+                        f"more than a page can: {problem}"
+                    ) from None
         except (urllib.error.URLError, TimeoutError) as error:
             problem = str(getattr(error, "reason", error))
         if attempt == GOOGLE_ATTEMPTS:
             raise TranslatorError(
                 f"Google Translate failed {attempt} times, last: {problem}"
             )
-        # Twice as long each time, with jitter so retries don't line up.
-        wait(2 ** (attempt - 1) * random.uniform(1.0, 1.25))  # noqa: S311
+        if asked is not None:
+            logger.info("google: rate limited, waiting %gs (Retry-After)", asked)
+            seconds = asked
+        else:
+            # Twice as long each time, with jitter so retries don't line up.
+            seconds = 2 ** (attempt - 1) * random.uniform(1.0, 1.25)  # noqa: S311
+        waited += seconds
+        wait(seconds)
     try:
         translated = [
             item["translatedText"] for item in payload["data"]["translations"]

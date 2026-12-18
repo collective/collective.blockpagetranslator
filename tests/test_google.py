@@ -12,6 +12,11 @@ from collective.blockpagetranslator import translators
 from collective.blockpagetranslator.fake_google import FakeGoogle
 from plone import api
 
+from datetime import datetime
+from datetime import timedelta
+from datetime import timezone
+from email.utils import format_datetime
+
 import logging
 import pytest
 
@@ -157,6 +162,57 @@ def test_a_rate_limit_google_answers_as_403_is_tried_again_after_a_wait(google):
     assert out == ["<p>fr:One</p>"]
     assert len(google.requests) == 3
     assert len(google.waits) == 2
+
+
+def test_a_rate_limit_with_retry_after_waits_as_long_as_google_asks(google, caplog):
+    """Google's quotas are per minute: a retry a second later meets the same
+    limit. Its Retry-After says when to come back, in seconds."""
+    google.error(429, "Rate Limit Exceeded", headers={"Retry-After": "2"})
+    google.reply(
+        403,
+        _forbidden("userRateLimitExceeded", "User Rate Limit Exceeded"),
+        headers={"Retry-After": "3"},
+    )
+
+    with caplog.at_level(logging.INFO, logger=translators.logger.name):
+        out = translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert out == ["<p>fr:One</p>"]
+    assert google.waits == [2, 3]
+    assert "rate limited, waiting 2s (Retry-After)" in caplog.text
+
+
+def test_retry_after_as_a_date_is_waited_until(google):
+    when = datetime.now(timezone.utc) + timedelta(seconds=10)
+    google.error(429, "Rate Limit Exceeded", headers={"Retry-After": format_datetime(when, usegmt=True)})
+
+    translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    (waited,) = google.waits
+    assert 8 <= waited <= 11
+
+
+def test_a_retry_after_longer_than_a_page_can_wait_fails_at_once(google):
+    """A page has PAGE_SECONDS: a call asleep past its deadline would still
+    send when it woke, and be billed for a result nobody uses."""
+    google.error(429, "Rate Limit Exceeded", headers={"Retry-After": "120"})
+
+    with pytest.raises(translators.TranslatorError, match="asked to wait 120s"):
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert google.waits == []
+    assert len(google.requests) == 1
+
+
+def test_a_rate_limit_without_retry_after_is_logged_and_backed_off(google, caplog):
+    google.error(429, "Rate Limit Exceeded")
+
+    with caplog.at_level(logging.INFO, logger=translators.logger.name):
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    (waited,) = google.waits
+    assert 1 <= waited <= 1.25
+    assert "rate limited with no Retry-After" in caplog.text
 
 
 def test_another_403_raises_at_once(google):
