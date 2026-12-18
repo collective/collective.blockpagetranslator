@@ -71,14 +71,18 @@ class FakeGoogle:
                 return self.replies.pop(0)
         if "model" in body and not MODEL.fullmatch(body["model"]):
             return 400, {"error": {"code": 400, "message": "Invalid Value"}}, {}
-        return 200, {
-            "data": {
-                "translations": [
-                    {"translatedText": text}
-                    for text in mark(body["q"], f"{body['target']}:")
-                ]
-            }
-        }, {}
+        return (
+            200,
+            {
+                "data": {
+                    "translations": [
+                        {"translatedText": text}
+                        for text in mark(body["q"], f"{body['target']}:")
+                    ]
+                }
+            },
+            {},
+        )
 
     def _handler(self):
         fake = self

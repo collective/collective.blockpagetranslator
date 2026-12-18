@@ -184,7 +184,11 @@ def test_a_rate_limit_with_retry_after_waits_as_long_as_google_asks(google, capl
 
 def test_retry_after_as_a_date_is_waited_until(google):
     when = datetime.now(timezone.utc) + timedelta(seconds=10)
-    google.error(429, "Rate Limit Exceeded", headers={"Retry-After": format_datetime(when, usegmt=True)})
+    google.error(
+        429,
+        "Rate Limit Exceeded",
+        headers={"Retry-After": format_datetime(when, usegmt=True)},
+    )
 
     translators.google(["<p>One</p>"], "en", "fr", key=KEY)
 
