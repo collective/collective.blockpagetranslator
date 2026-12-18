@@ -62,6 +62,34 @@ def test_google_s_translation_llm_is_the_same_call_naming_its_model(google):
     assert request["headers"]["X-Goog-Api-Key"] == KEY
 
 
+def test_a_language_the_llm_does_not_know_goes_to_the_standard_model(google, caplog):
+    """Samoan is in Google's standard model only: the LLM translator sends it
+    there rather than have every call fail (and be counted) for it."""
+    with caplog.at_level(logging.INFO, logger=translators.logger.name):
+        out = translators.google_llm(["<p>One</p>"], "en", "sm", key=KEY)
+
+    assert out == ["<p>sm:One</p>"]
+    (request,) = google.requests
+    assert "model" not in request["body"]
+    assert "sm is not one of the Translation LLM's languages" in caplog.text
+
+
+def test_the_llm_s_languages_are_matched_as_google_names_them(google):
+    """Plone's codes are lowercase, Google's table has zh-TW: zh-hk is asked
+    for as zh-TW, one of the LLM's, and Spanish (es) is too."""
+    translators.google_llm(["<p>One</p>"], "en", "zh-hk", key=KEY)
+    translators.google_llm(["<p>One</p>"], "en", "es", key=KEY)
+
+    assert [r["body"].get("model") for r in google.requests] == [translators.GOOGLE_LLM_MODEL] * 2
+
+
+def test_the_llm_s_languages_include_those_google_calls_experimental():
+    """Serbian is 'Experimental support' in Google's table: the LLM answers it."""
+    assert "sr" in translators.GOOGLE_LLM_LANGUAGES
+    assert "sm" not in translators.GOOGLE_LLM_LANGUAGES
+    assert "ko" in translators.GOOGLE_LLM_LANGUAGES
+
+
 def test_traditional_chinese_for_hong_kong_is_asked_for_as_google_names_it(google):
     """Plone's zh-hk has no code of its own at Google: its Traditional
     Chinese is zh-TW (cloud.google.com/translate/docs/languages)."""

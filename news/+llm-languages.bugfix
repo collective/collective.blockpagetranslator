@@ -1,0 +1,1 @@
+The google-llm translator sends a language the Translation LLM does not answer (Samoan, for one) to Google's standard model, and says so in the log. Every call for it failed, and each was counted against the month's budget.
