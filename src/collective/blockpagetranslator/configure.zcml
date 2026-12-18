@@ -22,6 +22,12 @@
       handler=".on_save.translate_on_save"
       />
 
+  <!-- Who gave up translating a translation, for the sweep (translate.py). -->
+  <adapter
+      factory=".translate.given_up_by_indexer"
+      name="blockpagetranslator_given_up_by"
+      />
+
   <!-- A translation made in this transaction takes its fixed uid when it is
        registered (uids.py). -->
   <subscriber
@@ -141,6 +147,15 @@
       source="1007"
       destination="1008"
       handler=".setuphandlers.add_simultaneous_calls_record"
+      />
+
+  <genericsetup:upgradeStep
+      title="Translations given up are tried again by another translator"
+      description="Adds the catalog column blockpagetranslator_given_up_by: who gave up translating each translation, so a new translator, model or release tries it again"
+      profile="collective.blockpagetranslator:default"
+      source="1008"
+      destination="1009"
+      handler=".setuphandlers.add_given_up_column"
       />
 
 </configure>

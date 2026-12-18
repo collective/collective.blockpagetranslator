@@ -50,6 +50,40 @@ def test_every_text_is_sent_as_html_with_the_languages_and_the_key(google):
     assert KEY not in request["path"]
 
 
+def _answered_by(model: str) -> tuple[int, dict, dict]:
+    return (
+        200,
+        {"data": {"translations": [{"translatedText": "<p>ar</p>", "model": model}]}},
+        {},
+    )
+
+
+def test_a_translation_by_another_model_than_asked_for_is_logged(google, caplog):
+    """Google may answer with another model than the one asked for (one
+    retired, or not offered for the language): what's written is that one's,
+    and given up by the one asked for."""
+    google.replies.append(
+        _answered_by("projects/1234/locations/us-central1/models/general/nmt")
+    )
+    with caplog.at_level(logging.WARNING):
+        assert translators.google_llm(["<p>One</p>"], "en", "ar", key=KEY) == [
+            "<p>ar</p>"
+        ]
+    assert "general/nmt" in caplog.text
+    assert "general/translation-llm" in caplog.text
+
+
+def test_the_model_asked_for_under_the_project_s_number_is_the_same(google, caplog):
+    google.replies.append(
+        _answered_by(
+            "projects/1234/locations/us-central1/models/general/translation-llm"
+        )
+    )
+    with caplog.at_level(logging.WARNING):
+        translators.google_llm(["<p>One</p>"], "en", "ar", key=KEY)
+    assert "model" not in caplog.text
+
+
 def test_google_s_translation_llm_is_the_same_call_naming_its_model(google):
     """Google's Translation LLM answers the same v2 call, with the model named:
     any project in its path, the key's project is billed."""
@@ -201,7 +235,7 @@ def test_a_retry_after_longer_than_a_page_can_wait_fails_at_once(google):
     send when it woke, and be billed for a result nobody uses."""
     google.error(429, "Rate Limit Exceeded", headers={"Retry-After": "120"})
 
-    with pytest.raises(translators.TranslatorError, match="asked to wait 120s"):
+    with pytest.raises(translators.TranslatorBusy, match="asked to wait 120s"):
         translators.google(["<p>One</p>"], "en", "fr", key=KEY)
 
     assert google.waits == []
@@ -222,7 +256,9 @@ def test_a_rate_limit_without_retry_after_is_logged_and_backed_off(google, caplo
 def test_another_403_raises_at_once(google):
     google.reply(403, _forbidden("forbidden", "Requests from this API are blocked."))
 
-    with pytest.raises(translators.TranslatorError, match="403 Requests from this API"):
+    with pytest.raises(
+        translators.TranslatorAccountError, match="403 Requests from this API"
+    ):
         translators.google(["<p>One</p>"], "en", "fr", key=KEY)
 
     assert len(google.requests) == 1
@@ -232,10 +268,118 @@ def test_one_that_keeps_failing_raises_after_the_last_attempt(google):
     for _ in range(translators.GOOGLE_ATTEMPTS):
         google.error(503, "Service Unavailable")
 
-    with pytest.raises(translators.TranslatorError, match="Service Unavailable"):
+    # Busy: it may well work later, so the sweep leaves it for its next pass.
+    with pytest.raises(translators.TranslatorBusy, match="Service Unavailable"):
         translators.google(["<p>One</p>"], "en", "fr", key=KEY)
 
     assert len(google.requests) == translators.GOOGLE_ATTEMPTS
+
+
+def test_a_failure_says_everything_google_said_about_it(google):
+    # The message alone can be as bare as "LLM translation failed": why is in
+    # the rest of Google's answer, and a failed request's only record is the log.
+    for _ in range(translators.GOOGLE_ATTEMPTS):
+        google.error(
+            500,
+            "LLM translation failed.",
+            status="INTERNAL",
+            errors=[{"reason": "backendError", "domain": "global"}],
+            details=[
+                {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "RESPONSE_BLOCKED",
+                    "metadata": {"category": "SAFETY"},
+                }
+            ],
+        )
+
+    with pytest.raises(translators.TranslatorError) as raised:
+        translators.google(["<p>One</p>"], "en", "bn", key=KEY)
+
+    said = str(raised.value)
+    assert "500 LLM translation failed." in said
+    assert "INTERNAL" in said
+    assert "backendError" in said
+    assert "RESPONSE_BLOCKED" in said
+    assert "SAFETY" in said
+
+
+def test_a_failure_google_did_not_write_as_json_says_what_came_back(google):
+    # A proxy in front of Google answers in HTML: its text is the only clue.
+    google.reply_raw(502, b"<html><body>upstream connect error</body></html>")
+
+    with pytest.raises(translators.TranslatorError) as raised:
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert "upstream connect error" in str(raised.value)
+
+
+@pytest.mark.parametrize("code", [500, 502, 504])
+def test_a_server_error_that_doesn_t_say_it_is_temporary_is_not_tried_again(
+    google, code
+):
+    # Only 503 (and a rate limit) says "later": a 500 can be Google failing on
+    # these texts, every time (an LLM translation that always fails).
+    google.error(code, "LLM translation failed.")
+
+    with pytest.raises(translators.TranslatorError) as raised:
+        translators.google(["<p>One</p>"], "en", "bn", key=KEY)
+
+    assert type(raised.value) is translators.TranslatorError
+    assert len(google.requests) == 1
+    assert google.waits == []
+
+
+def test_google_out_of_reach_is_busy(google, monkeypatch):
+    # Nothing listens on the discard port: no connection, so nothing was sent.
+    monkeypatch.setenv(translators.GOOGLE_URL_SETTING, "http://127.0.0.1:9/")
+
+    with pytest.raises(translators.TranslatorBusy):
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert len(google.waits) == translators.GOOGLE_ATTEMPTS - 1
+
+
+@pytest.mark.parametrize(
+    "code, error",
+    [
+        (401, {"message": "Request had invalid authentication credentials."}),
+        (
+            400,
+            {
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                        "reason": "API_KEY_INVALID",
+                    }
+                ],
+            },
+        ),
+    ],
+)
+def test_a_key_or_account_problem_is_the_account_s(google, code, error):
+    # Not this page's: every page would fail the same, so the sweep stops.
+    google.reply(code, {"error": {"code": code, **error}})
+
+    with pytest.raises(translators.TranslatorAccountError):
+        translators.google(["<p>One</p>"], "en", "fr", key=KEY)
+
+    assert len(google.requests) == 1
+
+
+def test_a_call_failing_part_way_keeps_its_kind(google):
+    # Two requests: the first translated, the second unavailable every time.
+    texts = ["<p>" + "a" * 4000 + "</p>", "<p>" + "b" * 4000 + "</p>"]
+    google.reply(200, {"data": {"translations": [{"translatedText": "x"}]}})
+    for _ in range(translators.GOOGLE_ATTEMPTS):
+        google.error(503, "Service Unavailable")
+
+    with pytest.raises(translators.TranslatorBusy) as raised:
+        translators.google(texts, "en", "fr", key=KEY)
+
+    assert raised.value.sent == len(texts[0])
 
 
 def test_another_client_error_raises_at_once_with_google_s_message(google):

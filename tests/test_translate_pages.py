@@ -54,6 +54,7 @@ class Recording:
 def recording(monkeypatch):
     fake = Recording()
     monkeypatch.setitem(translators.TRANSLATORS, "recording", fake)
+    monkeypatch.setitem(translators.MODELS, "recording", "recording")
     return fake
 
 
@@ -207,10 +208,33 @@ def test_a_language_that_fails_is_reported_and_the_rest_written(site, monkeypatc
         return translators.mark(htmls, f"{target}~")
 
     monkeypatch.setitem(translators.TRANSLATORS, "recording", failing)
+
+    monkeypatch.setitem(translators.MODELS, "recording", "recording")
     outcome = run(site, ["/en/page-0", "/en/page-1"])
     assert outcome["translated"] == {"/en/page-0": ["fr"]}
-    assert outcome["failed"] == {"/en/page-1": ["fr"]}
-    assert french(site, 1) is None
+    # Given up: in its folder, in the source's words, said so.
+    assert outcome["given_up"] == {"/en/page-1": ["fr"]}
+    assert outcome["failed"] == {}
+    assert french(site, 1) is not None
+
+
+def test_a_page_given_up_is_tried_again_when_asked(site, monkeypatch):
+    # The same translator, model and release: only on request (a model
+    # improved behind the same name).
+    def failing(htmls, source, target):
+        raise translators.TranslatorError("500 LLM translation failed.")
+
+    monkeypatch.setitem(translators.TRANSLATORS, "recording", failing)
+    monkeypatch.setitem(translators.MODELS, "recording", "recording")
+    assert run(site, ["/en/page-1"])["given_up"] == {"/en/page-1": ["fr"]}
+
+    monkeypatch.setitem(
+        translators.TRANSLATORS,
+        "recording",
+        lambda htmls, source, target: translators.mark(htmls, f"{target}~"),
+    )
+    assert run(site, ["/en/page-1"])["translated"] == {"/en/page-1": ["fr"]}
+    assert "fr~" in str(french(site, 1).blocks)
 
 
 def test_not_while_a_sweep_holds_the_site(site, recording):
@@ -252,6 +276,8 @@ def test_a_run_longer_than_a_claim_keeps_it(site, monkeypatch):
         return translators.mark(htmls, f"{target}~")
 
     monkeypatch.setitem(translators.TRANSLATORS, "recording", slow)
+
+    monkeypatch.setitem(translators.MODELS, "recording", "recording")
     outcome = run(site, ["/en/page-0", "/en/page-1"])
     assert outcome["translated"] == {"/en/page-0": ["fr"], "/en/page-1": ["fr"]}
     assert claimed_during == [False, False]

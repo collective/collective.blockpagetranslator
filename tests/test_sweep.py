@@ -5,7 +5,10 @@ process holds the site's claim, or a batch makes no progress (pages that
 can't be translated: logged, not retried forever).
 """
 
+from collective.blockpagetranslator import settings
+from collective.blockpagetranslator import setuphandlers
 from collective.blockpagetranslator import sweep
+from collective.blockpagetranslator import translate
 from collective.blockpagetranslator import translators
 from plone import api
 from plone.app.multilingual.interfaces import IPloneAppMultilingualInstalled
@@ -249,11 +252,7 @@ def test_a_page_slower_than_its_own_time_is_left_stale(site, monkeypatch):
     assert translated_count(site) == 0
 
 
-def test_a_full_run_with_one_failing_page_translates_the_rest_and_says_which(
-    site, monkeypatch, caplog
-):
-    # The issue's: ten pages, one call fails; nine are translated, the one
-    # is reported, and a run after translates only that one.
+def _ten_pages(site) -> None:
     api.portal.set_registry_record("collective.blockpagetranslator.translator", "")
     for n in range(5, 10):
         page = api.content.create(
@@ -264,21 +263,78 @@ def test_a_full_run_with_one_failing_page_translates_the_rest_and_says_which(
         page.reindexObject()
     api.portal.set_registry_record("collective.blockpagetranslator.translator", "stub")
     transaction.commit()
-    sent = []
 
-    def failing_on_3(htmls, source, target):
+
+def _failing_on_3(monkeypatch, error: Exception) -> list[str]:
+    sent: list[str] = []
+
+    def translate(htmls, source, target):
         sent.extend(htmls)
         if any("Card 3" in html for html in htmls):
-            raise translators.TranslatorError("refused")
+            raise error
         return translators.stub(htmls, source, target)
 
-    monkeypatch.setitem(translators.TRANSLATORS, "stub", failing_on_3)
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", translate)
+    return sent
+
+
+def test_a_page_the_translator_fails_on_is_given_up_until_it_changes(
+    site, monkeypatch, caplog
+):
+    # Ten pages, the translator fails on one (Google's LLM failing on a page's
+    # words, every time): nine are translated, the one is given up, said once
+    # with the translator's error, and not sent again on every pass after.
+    _ten_pages(site)
+    sent = _failing_on_3(
+        monkeypatch, translators.TranslatorError("500 LLM translation failed.")
+    )
     outcome = sweep.sweep(path(site), batch_seconds=10)
     assert len(outcome["translated"]) == 9
-    assert outcome["remaining"] == ["/plone/en/page-3"]
-    assert "/plone/en/page-3" in caplog.text
+    assert outcome["given_up"] == ["/plone/en/page-3"]
+    assert outcome["remaining"] == []
+    assert "giving up" in caplog.text
+    assert "/plone/en/page-3" in caplog.text or "page-3" in caplog.text
+    assert "500 LLM translation failed." in caplog.text
+    # Written, in the source's words, and marked so: its language's folder has
+    # the page, and nothing is sent for it again until something changes.
+    french = ITranslationManager(site["en"]["page-3"]).get_translation("fr")
+    [block] = french.blocks.values()
+    assert block["@translation"]["failed"]["error"].endswith(
+        "500 LLM translation failed."
+    )
+    assert block["@translation"]["failed"]["by"] == settings.translator_id()
+    assert "Card 3" in block["searchableText"]
 
     sent.clear()
+    caplog.clear()
+    outcome = sweep.sweep(path(site), batch_seconds=10)
+    assert outcome["translated"] == []
+    assert sent == []
+    assert "giving up" not in caplog.text
+
+    # Edited, it is a new page to the translator: tried again.
+    page = site["en"]["page-3"]
+    page.blocks = {"a": card("Card 3, reworded")}
+    page.reindexObject()
+    transaction.commit()
+    monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", translators.stub)
+    assert sweep.sweep(path(site), batch_seconds=10)["translated"] == [
+        "/plone/en/page-3"
+    ]
+
+
+def test_a_page_given_up_is_tried_again_by_another_translator(site, monkeypatch):
+    # Another translator, model or release of this package may well translate
+    # what this one couldn't: it is tried once more, by the new one.
+    _ten_pages(site)
+    _failing_on_3(
+        monkeypatch, translators.TranslatorError("500 LLM translation failed.")
+    )
+    sweep.sweep(path(site), batch_seconds=10)
+
+    monkeypatch.setattr(settings, "VERSION", "a later release")
+    sent = []
     monkeypatch.setitem(
         translators.TRANSLATORS,
         "stub",
@@ -290,6 +346,74 @@ def test_a_full_run_with_one_failing_page_translates_the_rest_and_says_which(
         "/plone/en/page-3"
     ]
     assert sent and all("3" in html for html in sent)
+    french = ITranslationManager(site["en"]["page-3"]).get_translation("fr")
+    [block] = french.blocks.values()
+    assert "failed" not in block["@translation"]
+
+
+def test_the_upgrade_adds_who_gave_up_to_the_catalog(site, monkeypatch):
+    catalog = site.portal_catalog
+    catalog.delColumn(translate.GIVEN_UP_BY)
+    setuphandlers.add_given_up_column(None)
+    _ten_pages(site)
+    _failing_on_3(
+        monkeypatch, translators.TranslatorError("500 LLM translation failed.")
+    )
+    sweep.sweep(path(site), batch_seconds=10)
+
+    given_up = catalog.unrestrictedSearchResults(Language="fr", portal_type="Document")
+    assert {
+        brain.getPath(): getattr(brain, translate.GIVEN_UP_BY)
+        for brain in given_up
+        if getattr(brain, translate.GIVEN_UP_BY)
+    } == {"/plone/fr/page-3": (settings.translator_id(),)}
+
+
+def test_a_page_the_translator_is_busy_for_is_tried_again_next_time(
+    site, monkeypatch, caplog
+):
+    # Busy (a rate limit, 503, no connection) is about the moment, not the
+    # page: left stale, and a run after translates only that one.
+    _ten_pages(site)
+    _failing_on_3(monkeypatch, translators.TranslatorBusy("503 Service Unavailable"))
+    outcome = sweep.sweep(path(site), batch_seconds=10)
+    assert len(outcome["translated"]) == 9
+    assert outcome["remaining"] == ["/plone/en/page-3"]
+    assert "giving up" not in caplog.text
+
+    sent = []
+    monkeypatch.setitem(
+        translators.TRANSLATORS,
+        "stub",
+        lambda htmls, source, target: (
+            sent.extend(htmls) or translators.stub(htmls, source, target)
+        ),
+    )
+    assert sweep.sweep(path(site), batch_seconds=10)["translated"] == [
+        "/plone/en/page-3"
+    ]
+    assert sent and all("3" in html for html in sent)
+
+
+def test_the_account_refused_stops_the_sweep_at_once(site, monkeypatch, caplog):
+    # A key that isn't valid fails every page the same way: the sweep stops at
+    # the first, says why, and gives up on nothing (a fixed key, all of them).
+    _ten_pages(site)
+    calls: list[str] = []
+
+    def refused(htmls, source, target):
+        calls.append(target)
+        raise translators.TranslatorAccountError("400 API key not valid")
+
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", refused)
+    with pytest.raises(translators.TranslatorAccountError, match="API key not valid"):
+        sweep.sweep(path(site), batch_seconds=10)
+    assert "giving up" not in caplog.text
+    # The first page's languages were sent at once; no page after it.
+    assert len(calls) <= len(sweep.machine_languages())
+
+    monkeypatch.setitem(translators.TRANSLATORS, "stub", translators.stub)
+    assert len(sweep.sweep(path(site), batch_seconds=10)["translated"]) == 10
 
 
 # The claim is kept for as long as its holder runs, however long that is: a

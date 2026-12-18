@@ -80,6 +80,7 @@ from collective.blockpagetranslator.ids import keeps_ids
 from collective.blockpagetranslator.ids import named_by_its_file
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translated_ids
+from collective.blockpagetranslator.settings import translator_id
 from collective.blockpagetranslator.uids import translation_uid
 from collections.abc import Callable
 from copy import deepcopy
@@ -92,7 +93,9 @@ from plone.app.multilingual.interfaces import ILanguageRootFolder
 from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.app.uuid.utils import uuidToObject
+from plone.dexterity.interfaces import IDexterityContent
 from plone.dexterity.utils import iterSchemata
+from plone.indexer import indexer
 from plone.base.interfaces import ILanguage
 from plone.base.interfaces import IPloneSiteRoot
 from plone.i18n.normalizer.interfaces import IURLNormalizer
@@ -320,6 +323,32 @@ def _record(translation) -> dict:
     return dict(getattr(IMachineTranslation(translation), FIELD) or {})
 
 
+# The catalog's column of given_up_by, so a scan reads it from the brain
+# (sweep._is_stale).
+GIVEN_UP_BY = "blockpagetranslator_given_up_by"
+
+
+def given_up_by(translation) -> tuple[str, ...]:
+    """The translators (settings.translator_id) that gave up translating a
+    block or field of `translation` (apply's `failed`), each once."""
+    ids = {
+        block["@translation"]["failed"]["by"]
+        for _, block in _all_blocks(own_blocks(translation))
+        if isinstance(block, dict) and "failed" in (block.get("@translation") or {})
+    }
+    ids |= {
+        entry["failed"]["by"]
+        for entry in _record(translation).values()
+        if isinstance(entry, dict) and "failed" in entry
+    }
+    return tuple(sorted(ids))
+
+
+@indexer(IDexterityContent)
+def given_up_by_indexer(obj) -> tuple[str, ...]:
+    return given_up_by(obj)
+
+
 def made_by_hand(obj) -> bool:
     """Whether nothing in `obj` was copied from a source or made by machine
     translation: no block copied from another (`@canonical`, as machine
@@ -429,6 +458,17 @@ def _page_field_is_machine(translation, key: str) -> bool | None:
     return block_html.fingerprint(current) == record["written"]
 
 
+def _done(record: dict, field: str, fingerprint: str) -> bool:
+    """Whether a field's record (a page field's, or a block's @translation)
+    says it needs nothing sent: written from this source, and not given up
+    by another translator than the site's (apply's `failed`: another
+    translator, model or release may translate what that one couldn't)."""
+    if record.get(field) != fingerprint:
+        return False
+    failed = record.get("failed")
+    return failed is None or failed["by"] == translator_id()
+
+
 def plan(source, language: str, *, again: bool = False) -> Plan:
     """What to send to translate `source` into `language`: each block and page
     field whose source changed since machine translation wrote it, or that
@@ -445,7 +485,11 @@ def plan(source, language: str, *, again: bool = False) -> Plan:
         ours = _page_field_is_machine(translation, key)
         if ours is False:
             continue
-        if ours and not again and record[key[len(PAGE_KEY) :]]["source"] == fingerprint:
+        if (
+            ours
+            and not again
+            and _done(record[key[len(PAGE_KEY) :]], "source", fingerprint)
+        ):
             continue
         planned.texts.append((key, html))
         planned.fingerprints[key] = fingerprint
@@ -458,9 +502,8 @@ def plan(source, language: str, *, again: bool = False) -> Plan:
             target = translated[block_id][1]
             if _a_person_s(target):
                 continue
-            if (
-                not again
-                and (target.get("@translation") or {}).get("fingerprint") == fingerprint
+            if not again and _done(
+                target.get("@translation") or {}, "fingerprint", fingerprint
             ):
                 continue
         planned.texts.append((block_id, block_html.fields_html(html)))
@@ -473,12 +516,18 @@ class _Builder:
     the new results."""
 
     def __init__(
-        self, translated: dict, results: dict[str, str], current: dict, uid: str
+        self,
+        translated: dict,
+        results: dict[str, str],
+        current: dict,
+        uid: str,
+        failed: dict | None = None,
     ):
         self.translated = translated  # source id -> (own id, block)
         self.results = results  # source id -> translated HTML
         self.current = current  # source id -> its fingerprint now
         self.uid = uid  # the translation's
+        self.failed = failed  # apply's: the results are the source's words
 
     def blocks(self, source_blocks: dict) -> tuple[dict, dict[str, str]]:
         """The translated blocks, and each source id's id in the translation."""
@@ -507,6 +556,7 @@ class _Builder:
                 "@translation": {
                     "fingerprint": self.current[source_id],
                     "by": MACHINE,
+                    **({"failed": dict(self.failed)} if self.failed else {}),
                 },
             }
         elif html and record.get("fingerprint") == self.current[source_id]:
@@ -638,16 +688,18 @@ def built(
     language: str,
     results: dict[str, str] | None = None,
     current: dict[str, str] | None = None,
+    failed: dict | None = None,
 ) -> tuple[dict, dict]:
     """The blocks and layout `translation` has once `results` (translated
     HTML by key) are written: with none, what it should have now, the
     source's structure and its fields the text doesn't hold, with the words
-    it has."""
+    it has. `failed`: apply's."""
     builder = _Builder(
         _by_canonical(translation),
         results or {},
         _fingerprints(source) if current is None else current,
         IUUID(translation),
+        failed,
     )
     blocks, ids = builder.blocks(own_blocks(source))
     return _Links(language).switch(blocks), _layout(own_layout(source), ids)
@@ -715,10 +767,22 @@ def _place(source, translation, language: str):
     return api.content.move(translation, parent, id=new_id)
 
 
-def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
+def apply(
+    source,
+    language: str,
+    planned: Plan,
+    results: list[str],
+    failed: dict | None = None,
+) -> dict:
     """Write `results` (the translations of `planned.texts`, in order) into
     `source`'s translation into `language`, made if it has none. A result
-    whose source changed since `planned` is refused."""
+    whose source changed since `planned` is refused.
+
+    With `failed` ({"by": translator_id(), "error": what the translator
+    said}), the translator couldn't translate them: `results` are the source's
+    own words, written so the page is in its language's folder, each field
+    recorded as given up by that translator. Nothing is sent for them again
+    until their source changes or another translator is the site's (_done)."""
     if len(results) != len(planned.texts):
         raise ValueError(f"{len(results)} results for {len(planned.texts)} texts")
     current = _fingerprints(source)
@@ -741,7 +805,7 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
     translation = _place(source, translation, language)
     if IBlocks.providedBy(source):
         translation.blocks, translation.blocks_layout = built(
-            source, translation, language, accepted, current
+            source, translation, language, accepted, current, failed
         )
     _share_file(source, translation)
     _copy_fields(source, translation, language)
@@ -756,6 +820,7 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
         record[name] = {
             "source": planned.fingerprints[key],
             "written": block_html.fingerprint(_field_html(name, value)),
+            **({"failed": dict(failed)} if failed else {}),
         }
     # Its source, by uid: what tells a source that is gone from a group the
     # catalog has lost it from (follow.remove_orphans).
@@ -765,6 +830,18 @@ def apply(source, language: str, planned: Plan, results: list[str]) -> dict:
     if first_title:
         translation = _name(source, translation, language)
     translation.reindexObject()
+    return _report(accepted, refused, failed)
+
+
+def _report(accepted: dict, refused: list, failed: dict | None) -> dict:
+    """What apply wrote: the keys translated, or given up (with the
+    translator's error), and those refused (changed since they were sent)."""
+    if failed:
+        return {
+            "given_up": sorted(accepted),
+            "error": failed["error"],
+            "refused": sorted(refused),
+        }
     return {"translated": sorted(accepted), "refused": sorted(refused)}
 
 

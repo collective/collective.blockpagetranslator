@@ -53,6 +53,7 @@ class Languages:
 def languages(monkeypatch):
     fake = Languages()
     monkeypatch.setitem(translators.TRANSLATORS, "test", fake)
+    monkeypatch.setitem(translators.MODELS, "test", "test")
     yield fake
     fake.release.set()
 
@@ -114,7 +115,9 @@ def test_a_failed_language_s_characters_are_given_back(site, languages, caplog):
     languages.failing.add("de")
     reports = translate_page(site, seconds=10)
 
-    assert set(reports) == {"fr"}
+    # Given up (in the source's words), and nothing counted for it.
+    assert "given_up" in reports["de"]
+    assert "given_up" not in reports["fr"]
     assert used(site) == languages.sent["fr"]
     assert "gave back" in caplog.text
 
@@ -141,6 +144,8 @@ def test_a_call_that_failed_part_way_gives_back_only_what_it_never_sent(
         return languages(htmls, source, target)
 
     monkeypatch.setitem(translators.TRANSLATORS, "test", partly)
+
+    monkeypatch.setitem(translators.MODELS, "test", "test")
     translate_page(site, seconds=10)
 
     assert used(site) == languages.sent["fr"] + 2
@@ -184,6 +189,7 @@ def test_calls_at_once_are_limited_by_the_site_s_setting(site, monkeypatch):
     Limit Exceeded): the site says how many calls may run together."""
     fake = Concurrent()
     monkeypatch.setitem(translators.TRANSLATORS, "test", fake)
+    monkeypatch.setitem(translators.MODELS, "test", "test")
     api.portal.set_registry_record(SIMULTANEOUS_CALLS, 1)
     transaction.commit()
 
@@ -196,6 +202,7 @@ def test_calls_at_once_are_limited_by_the_site_s_setting(site, monkeypatch):
 def test_with_no_limit_every_language_is_sent_at_once(site, monkeypatch):
     fake = Concurrent()
     monkeypatch.setitem(translators.TRANSLATORS, "test", fake)
+    monkeypatch.setitem(translators.MODELS, "test", "test")
     getUtility(IRegistry)[SIMULTANEOUS_CALLS] = None  # empty: no limit
     transaction.commit()
 
