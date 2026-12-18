@@ -48,6 +48,7 @@ from zope.interface import implementer
 from ZPublisher.Iterators import IUnboundStreamIterator
 
 import hmac
+import http.client
 import json
 import logging
 import os
@@ -124,9 +125,18 @@ def send(site_path: str, step: Step | None = None) -> None:
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
             outcome = json.load(response)
-    except (urllib.error.URLError, TimeoutError) as error:
-        # URLError covers HTTPError and a refused connection.
-        logger.error("the sweep's chain stopped: %s failed: %s", url, error)
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        ConnectionError,
+        http.client.HTTPException,
+        json.JSONDecodeError,
+    ) as error:
+        # URLError covers HTTPError and a refused connection; ConnectionError,
+        # one reset while the answer was read, and HTTPException, an answer
+        # cut short (IncompleteRead), both a server suspended mid-batch;
+        # JSONDecodeError, an answer not the batch's (a proxy's page).
+        logger.error("the sweep's chain stopped: %s failed: %r", url, error)
         return
     if outcome.get("busy"):
         logger.info("%s: another batch is running; this chain ends", site_path)

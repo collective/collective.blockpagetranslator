@@ -1,0 +1,1 @@
+On a rate limit, Google's translator waits as long as Google's Retry-After asks, and fails at once when that is longer than a page can wait. It tried again after 1, 2 and 4 seconds, which met the same per-minute limit.

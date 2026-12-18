@@ -23,6 +23,7 @@ PREFIX = "collective.blockpagetranslator"
 TRANSLATOR = f"{PREFIX}.translator"
 MACHINE_LANGUAGES = f"{PREFIX}.machine_languages"
 TRANSLATED_IDS = f"{PREFIX}.translated_ids"
+SIMULTANEOUS_CALLS = f"{PREFIX}.simultaneous_calls"
 GOOGLE_KEY = "plone.google_translation_key"
 
 
@@ -60,7 +61,11 @@ def by_name(name: str):
         ).strip()
         if not key:
             raise NoKey(f"{GOOGLE_KEY} is empty")
-        return wire.compacting(partial(TRANSLATORS[name], key=key))
+        keyed = partial(TRANSLATORS[name], key=key)
+        # A partial keeps none of its function's attributes (knows, free).
+        keyed.knows = getattr(TRANSLATORS[name], "knows", None)
+        keyed.free = getattr(TRANSLATORS[name], "free", False)
+        return wire.compacting(keyed)
     return wire.compacting(TRANSLATORS[name])
 
 
@@ -89,6 +94,13 @@ def machine_languages() -> list[str]:
     """The languages pages are machine-translated into."""
     registry = _registry()
     return list(registry[MACHINE_LANGUAGES] or []) if registry is not None else []
+
+
+def simultaneous_calls() -> int | None:
+    """How many translator calls a process runs at once, every page and
+    language together (page_translation); None, no limit. Read in the site."""
+    registry = _registry()
+    return (registry[SIMULTANEOUS_CALLS] or None) if registry is not None else None
 
 
 def translated_ids() -> list[str]:

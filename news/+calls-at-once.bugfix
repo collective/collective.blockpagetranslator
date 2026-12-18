@@ -1,0 +1,1 @@
+At most three translator calls run at once in a process, every page and language together (collective.blockpagetranslator.simultaneous_calls; empty, no limit). Every language sent at once met Google's per-minute limit. A call still waiting its turn at its page's deadline is never sent.
