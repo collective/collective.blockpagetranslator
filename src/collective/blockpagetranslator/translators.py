@@ -443,6 +443,26 @@ def _check_model(asked: str, translations: list[dict]) -> None:
             logger.warning("google: asked for model %s, answered by %s", asked, model)
 
 
+def _translated(payload, texts: list[str], model: str | None) -> list[str]:
+    """Google's translations of `texts`, one each, from its answer."""
+    try:
+        translated = [
+            item["translatedText"] for item in payload["data"]["translations"]
+        ]
+    except (KeyError, TypeError):
+        raise TranslatorError(
+            "Google Translate answered without translations"
+        ) from None
+    if len(translated) != len(texts):
+        raise TranslatorError(
+            f"Google Translate answered {len(translated)} translations "
+            f"for {len(texts)} texts"
+        )
+    if model is not None:
+        _check_model(model, payload["data"]["translations"])
+    return translated
+
+
 def _google_request(
     texts: list[str], source: str, target: str, key: str, model: str | None
 ) -> list[str]:
@@ -498,21 +518,7 @@ def _google_request(
             seconds = 2 ** (attempt - 1) * random.uniform(1.0, 1.25)  # noqa: S311
         waited += seconds
         wait(seconds)
-    try:
-        translated = [
-            item["translatedText"] for item in payload["data"]["translations"]
-        ]
-    except (KeyError, TypeError):
-        raise TranslatorError(
-            "Google Translate answered without translations"
-        ) from None
-    if len(translated) != len(texts):
-        raise TranslatorError(
-            f"Google Translate answered {len(translated)} translations "
-            f"for {len(texts)} texts"
-        )
-    if model is not None:
-        _check_model(model, payload["data"]["translations"])
+    translated = _translated(payload, texts, model)
     logger.info(
         "google: %d text(s), %d characters, %s to %s",
         len(texts),
