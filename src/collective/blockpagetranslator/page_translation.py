@@ -79,6 +79,8 @@ def _calls(limit: int) -> threading.BoundedSemaphore:
         if limit not in _CALLS:
             _CALLS[limit] = threading.BoundedSemaphore(limit)
         return _CALLS[limit]
+
+
 # Before running again after a conflict: a random wait, longer each time, so
 # writers that met don't meet again at once.
 BACKOFF_SECONDS = 0.1
@@ -203,27 +205,66 @@ def _read(
     return in_site(site_path, read, commit=False)
 
 
-def _limited(translate_text, limit: int | None, deadline: float):
+class _Turns:
+    """Which of a page's calls had their turn. Closed at the page's deadline:
+    from then on no call starts, so a call not started by then was never sent,
+    however far its thread got. Decided under one lock, so a call can't start
+    in the moment between the deadline and the page reading who started."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._closed = False
+        self._started: set[str] = set()
+
+    def start(self, target: str) -> bool:
+        with self._lock:
+            if self._closed:
+                return False
+            self._started.add(target)
+            return True
+
+    def close(self) -> set[str]:
+        with self._lock:
+            self._closed = True
+            return set(self._started)
+
+
+def _limited(
+    translate_text, limit: int | None, deadline: float
+) -> tuple[object, _Turns | None]:
     """`translate_text`, each call waiting its turn among this process's
-    `limit` calls at once; a call whose turn hasn't come by `deadline`
-    raises NotSent, never sent. No limit: `translate_text` itself."""
+    `limit` calls at once, and the turns it gave; a call whose turn hasn't
+    come by `deadline` raises NotSent, never sent. No limit: `translate_text`
+    itself, and no turns (every call is sent)."""
     if limit is None:
-        return translate_text
+        return translate_text, None
     calls = _calls(limit)
+    turns = _Turns()
 
     def call(htmls, source, target):
         if not calls.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise NotSent(target)
+        # Its turn can come a moment after the deadline, before the wait's own
+        # timeout fires: the call ahead finished just as the deadline passed.
+        # Sent then, it would be billed for a result the page no longer waits for.
+        if time.monotonic() >= deadline or not turns.start(target):
+            calls.release()
             raise NotSent(target)
         try:
             return translate_text(htmls, source, target)
         finally:
             calls.release()
 
-    return call
+    return call, turns
 
 
 def _translate_all(
-    translate_text, source: str, planned: dict, uid: str, deadline: float
+    translate_text,
+    turns: _Turns | None,
+    source: str,
+    planned: dict,
+    uid: str,
+    deadline: float,
 ) -> tuple[dict, dict[str, BaseException]]:
     """Every language's texts at once, each language in one call: the results
     of those done by `deadline`, and each language whose call failed, with
@@ -244,17 +285,20 @@ def _translate_all(
             ): language
             for language, plan in sending.items()
         }
-        done, _ = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
+        done, pending = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
+        started = turns.close() if turns is not None else set(sending)
+        for future in pending:
+            language = futures[future]
+            if language not in started:
+                # Still waiting its turn as the wait ended: its NotSent is on
+                # its way, and it is never sent.
+                failed[language] = NotSent(language)
+                _log_not_sent(uid, language)
         for future in done:
             language = futures[future]
             if isinstance(future.exception(), NotSent):
                 failed[language] = future.exception()
-                logger.info(
-                    "translating %s into %s: not sent by the deadline, its turn "
-                    "among the calls at once didn't come; left for the sweep",
-                    uid,
-                    language,
-                )
+                _log_not_sent(uid, language)
             elif future.exception() is not None:
                 failed[language] = future.exception()
                 logger.warning(
@@ -268,6 +312,15 @@ def _translate_all(
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     return results, failed
+
+
+def _log_not_sent(uid: str, language: str) -> None:
+    logger.info(
+        "translating %s into %s: not sent by the deadline, its turn "
+        "among the calls at once didn't come; left for the sweep",
+        uid,
+        language,
+    )
 
 
 def _characters(plan) -> int:
@@ -365,9 +418,8 @@ def translate_page(
     counted_in = budget.month()
     if not _spend(site_path, uid, translate_text, planned):
         return {}
-    results, failed = _translate_all(
-        _limited(translate_text, limit, deadline), source, planned, uid, deadline
-    )
+    limited, turns = _limited(translate_text, limit, deadline)
+    results, failed = _translate_all(limited, turns, source, planned, uid, deadline)
     if failed and not budget.is_free(translate_text):
         _give_back(site_path, uid, planned, failed, counted_in)
     late = set(planned) - set(results) - set(failed)
