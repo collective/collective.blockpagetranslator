@@ -61,7 +61,11 @@ def by_name(name: str):
         ).strip()
         if not key:
             raise NoKey(f"{GOOGLE_KEY} is empty")
-        return wire.compacting(partial(TRANSLATORS[name], key=key))
+        keyed = partial(TRANSLATORS[name], key=key)
+        # A partial keeps none of its function's attributes (knows, free).
+        keyed.knows = getattr(TRANSLATORS[name], "knows", None)
+        keyed.free = getattr(TRANSLATORS[name], "free", False)
+        return wire.compacting(keyed)
     return wire.compacting(TRANSLATORS[name])
 
 

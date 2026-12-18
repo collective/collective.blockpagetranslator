@@ -65,6 +65,10 @@ ATTEMPTS = 5
 _CALLS: dict[int, threading.BoundedSemaphore] = {}
 _CALLS_LOCK = threading.Lock()
 
+# The languages left out because the translator doesn't know them, each said
+# once in a process's log.
+_UNKNOWN_SAID: set[str] = set()
+
 
 class NotSent(Exception):
     """A call still waiting its turn at its page's deadline: never sent."""
@@ -165,8 +169,19 @@ def _read(
         page = _page(uid)
         source = ILanguage(page).get_language()
         planned, unwritten = {}, []
+        knows = getattr(chosen, "knows", None)
         for language in languages if languages is not None else machine_languages():
             if language == source:
+                continue
+            if knows is not None and not knows(language):
+                # Sent, every call would fail, every pass, and be counted.
+                if language not in _UNKNOWN_SAID:
+                    _UNKNOWN_SAID.add(language)
+                    logger.warning(
+                        "%s is not one of the translator's languages: "
+                        "left out of machine translation",
+                        language,
+                    )
                 continue
             folder = translate.unwritten_folder(page, language)
             if folder is not None:

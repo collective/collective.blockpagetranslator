@@ -62,6 +62,7 @@ def site(multilingual_functional, monkeypatch, languages, caplog):
     caplog.set_level(logging.INFO, logger="collective.blockpagetranslator")
     monkeypatch.setattr(sweep, "GRACE_SECONDS", 0)
     monkeypatch.setattr(budget, "month", lambda: "2026-12")
+    monkeypatch.setattr(page_translation, "_UNKNOWN_SAID", set())
     portal = multilingual_functional["portal"]
     setRoles(portal, TEST_USER_ID, ["Manager"])
     alsoProvides(portal.REQUEST, IPloneAppMultilingualInstalled)
@@ -229,3 +230,33 @@ def test_the_upgrade_limits_calls_to_three_and_keeps_the_site_s_settings(site):
     assert registry[SIMULTANEOUS_CALLS] == 3
     assert registry["collective.blockpagetranslator.translator"] == "test"
     assert registry[MACHINE_LANGUAGES] == ["fr", "de"]
+
+
+def test_a_language_the_translator_does_not_know_is_left_out_logged_once(
+    site, languages, caplog
+):
+    """Tongan is in neither of Google's models: sent, every call for it
+    failed, every pass, each counted. Left out instead, and said once."""
+    languages.knows = lambda language: language != "de"
+
+    first = translate_page(site, seconds=10)
+    transaction.begin()
+    page_translation.translate_page(
+        site_path(site),
+        site["en"]["page"].UID(),
+        deadline=time.monotonic() + 10,
+        retry=False,
+    )
+
+    assert set(first) == {"fr"}
+    assert "de" not in languages.sent
+    assert used(site) == languages.sent["fr"]
+    assert caplog.text.count("de is not one of the translator's languages") == 1
+
+
+def test_google_knows_its_standard_model_s_languages_as_the_site_names_them():
+    assert translators.google.knows("sm")  # Samoan
+    assert translators.google.knows("zh-hk")  # as zh-TW
+    assert translators.google.knows("he")  # Google's iw, or he
+    assert not translators.google.knows("to")  # Tongan
+    assert translators.google_llm.knows("sm")  # by the standard model

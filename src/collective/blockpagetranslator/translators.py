@@ -93,6 +93,35 @@ GOOGLE_MAX_RETRY_AFTER_SECONDS = 50
 # Traditional Chinese, which Google's v2 names zh-TW
 # (https://cloud.google.com/translate/docs/languages).
 GOOGLE_LANGUAGE_CODES = {"zh-hk": "zh-TW"}
+# The languages Google's standard model translates, every code Google's table
+# "Neural Machine Translation model" gives each (lowercased): Google publishes
+# them at https://cloud.google.com/translate/docs/languages, 2026-12-18. A
+# language in neither this nor the LLM's (Tongan, for one) can't be
+# translated by Google at all: the site leaves it out (page_translation).
+GOOGLE_LANGUAGES = frozenset(
+    {
+        "ab", "ace", "ach", "af", "ak", "alz", "am", "ar", "as", "awa",
+        "ay", "az", "ba", "ban", "bbc", "be", "bem", "bew", "bg", "bho",
+        "bik", "bm", "bn", "br", "bs", "bts", "btx", "bua", "ca", "ceb",
+        "cgg", "chm", "ckb", "cnh", "co", "crh", "crs", "cs", "cv", "cy",
+        "da", "de", "din", "doi", "dov", "dv", "dz", "ee", "el", "en", "eo",
+        "es", "et", "eu", "fa", "ff", "fi", "fil", "fj", "fr", "fr-ca",
+        "fr-fr", "fy", "ga", "gaa", "gd", "gl", "gn", "gom", "gu", "ha",
+        "haw", "he", "hi", "hil", "hmn", "hr", "hrx", "ht", "hu", "hy",
+        "id", "ig", "ilo", "is", "it", "iw", "ja", "jv", "jw", "ka", "kk",
+        "km", "kn", "ko", "kri", "ktu", "ku", "ky", "la", "lb", "lg", "li",
+        "lij", "lmo", "ln", "lo", "lt", "ltg", "luo", "lus", "lv", "mai",
+        "mak", "mg", "mi", "min", "mk", "ml", "mn", "mni-mtei", "mr", "ms",
+        "ms-arab", "mt", "my", "ne", "new", "nl", "no", "nr", "nso", "nus",
+        "ny", "oc", "om", "or", "pa", "pa-arab", "pag", "pam", "pap", "pl",
+        "ps", "pt", "pt-br", "pt-pt", "qu", "rn", "ro", "rom", "ru", "rw",
+        "sa", "scn", "sd", "sg", "shn", "si", "sk", "sl", "sm", "sn", "so",
+        "sq", "sr", "ss", "st", "su", "sv", "sw", "szl", "ta", "te", "tet",
+        "tg", "th", "ti", "tk", "tl", "tn", "tr", "ts", "tt", "ug", "uk",
+        "ur", "uz", "vi", "xh", "yi", "yo", "yua", "yue", "zh", "zh-cn",
+        "zh-tw", "zu",
+    }
+)
 # Google's Translation LLM, through the same v2 call: the model named in the
 # body. Google bills the key's project whatever project the path names, but
 # the path must name one: "-" is refused (400 Invalid Value).
@@ -258,11 +287,23 @@ def google(
     return out
 
 
+def _google_knows(language: str) -> bool:
+    """Whether Google's standard model translates `language`, a site's code."""
+    return GOOGLE_LANGUAGE_CODES.get(language, language).lower() in GOOGLE_LANGUAGES
+
+
+google.knows = _google_knows
+
+
 def google_llm(htmls: list[str], source: str, target: str, *, key: str) -> list[str]:
     """Google's Translation LLM: billed for the characters sent and those
     answered, about three times slower than the standard model."""
     return google(htmls, source, target, key=key, model=GOOGLE_LLM_MODEL)
 
+
+# The LLM's languages and, sent to the standard model, the rest of Google's
+# (collective/collective.blockpagetranslator#59).
+google_llm.knows = _google_knows
 
 TRANSLATORS = {"stub": stub, "google": google, "google-llm": google_llm}
 # The translators that need the site's Google key.
