@@ -119,7 +119,9 @@ def test_the_llm_s_languages_are_matched_as_google_names_them(google):
     translators.google_llm(["<p>One</p>"], "en", "zh-hk", key=KEY)
     translators.google_llm(["<p>One</p>"], "en", "es", key=KEY)
 
-    assert [r["body"].get("model") for r in google.requests] == [translators.GOOGLE_LLM_MODEL] * 2
+    assert [r["body"].get("model") for r in google.requests] == [
+        translators.GOOGLE_LLM_MODEL
+    ] * 2
 
 
 def test_the_llm_s_languages_include_those_google_calls_experimental():
