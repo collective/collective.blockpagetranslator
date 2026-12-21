@@ -40,4 +40,14 @@
     </field>
     <value />
   </record>
+  <!-- At most this many calls to the translator at once in a process, every
+       page and language together (page_translation.py): every language at
+       once meets Google's per-minute limit. Empty: no limit. -->
+  <record name="collective.blockpagetranslator.simultaneous_calls">
+    <field type="plone.registry.field.Int">
+      <title>Translator calls at once</title>
+      <required>False</required>
+    </field>
+    <value>3</value>
+  </record>
 </registry>

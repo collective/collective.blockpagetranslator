@@ -53,6 +53,7 @@ class Recording:
 def recording(monkeypatch):
     fake = Recording()
     monkeypatch.setitem(translators.TRANSLATORS, "test", fake)
+    monkeypatch.setitem(translators.MODELS, "test", "test")
     return fake
 
 

@@ -1,0 +1,1 @@
+A batch's answer cut short, reset or not JSON (its server suspended mid-batch) ends the chain logged, for the watch to pick up, instead of raising out of its thread.

@@ -28,6 +28,8 @@ from collective.blockpagetranslator.page_translation import in_site
 from collective.blockpagetranslator.page_translation import translate_page
 from collective.blockpagetranslator.settings import machine_languages
 from collective.blockpagetranslator.settings import translator
+from collective.blockpagetranslator.settings import translator_id
+from collective.blockpagetranslator.translators import TranslatorAccountError
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextlib import suppress
@@ -273,6 +275,9 @@ def _is_stale(source, member, parent_members: dict, language: str, linked=None) 
     item, not its translation."""
     if member is None:
         return True
+    gave_up = getattr(member, translate.GIVEN_UP_BY)
+    if gave_up and set(gave_up) - {translator_id()}:
+        return True  # given up by another translator: this one may manage it
     changed = (
         member.modified < source.modified
         or (linked is not None and member.modified < linked)
@@ -458,10 +463,15 @@ def _one_page(site_path: str, path: str, uid: str, check: bool) -> str:
         )
     except ConflictError:
         return "conflicted"
+    except TranslatorAccountError:
+        # Not this page's: every page would fail the same (the batch stops).
+        raise
     except Exception:
         logger.exception("translating %s failed; left stale", path)
         return "failed"
-    return "translated" if done else "passed"
+    if not done:
+        return "passed"
+    return "given up" if all("given_up" in r for r in done.values()) else "translated"
 
 
 def batch(
@@ -519,6 +529,7 @@ def batch(
         deadline = time.monotonic() + seconds
         results: dict[str, list[str]] = {
             "translated": [],
+            "given up": [],
             "conflicted": [],
             "failed": [],
             "passed": [],
@@ -543,12 +554,15 @@ def batch(
         # A language being translated is shown once every page is in it.
         shown = in_site(site_path, languages.show_ready, commit=True) if scanned else []
         outcome = {"translated": translated, "remaining": remaining, "left": left}
-        if shown:
-            outcome["shown"] = shown
-        if conflicted:
-            outcome["conflicted"] = conflicted
-        if failed:
-            outcome["failed"] = failed
+        # Each only when there are some.
+        for key, paths in (
+            ("shown", shown),
+            ("conflicted", conflicted),
+            ("failed", failed),
+            ("given_up", results["given up"]),
+        ):
+            if paths:
+                outcome[key] = paths
         if scanned and results["passed"]:
             outcome["unchanged"] = results["passed"]
         if scanned and passed_on is not None and len(left) > passed_on:
@@ -566,21 +580,28 @@ def sweep(site_path: str, batch_seconds: float = BATCH_SECONDS) -> dict:
     """Batches until none are left, the site is busy, or one makes no
     progress."""
     translated: list[str] = []
+    given_up: list[str] = []
     while True:
         outcome = batch(site_path, batch_seconds)
         if outcome.get("busy"):
             return {"busy": True, "translated": translated}
         translated += outcome["translated"]
+        given_up += outcome.get("given_up", [])
         if not outcome["remaining"]:
-            return {"translated": translated, "remaining": []}
-        if not outcome["translated"] and outcome.get("conflicted"):
+            return {"translated": translated, "given_up": given_up, "remaining": []}
+        progress = outcome["translated"] or outcome.get("given_up")
+        if not progress and outcome.get("conflicted"):
             logger.info(
                 "%s: editors are saving; %d page(s) wait for the next round",
                 site_path,
                 len(outcome["remaining"]),
             )
-            return {"translated": translated, "remaining": outcome["remaining"]}
-        if not outcome["translated"]:
+            return {
+                "translated": translated,
+                "given_up": given_up,
+                "remaining": outcome["remaining"],
+            }
+        if not progress:
             shown = outcome["remaining"][:20]
             reasons = in_site(
                 site_path,
@@ -601,7 +622,11 @@ def sweep(site_path: str, batch_seconds: float = BATCH_SECONDS) -> dict:
                     for path, why_by in reasons.items()
                 ),
             )
-            return {"translated": translated, "remaining": outcome["remaining"]}
+            return {
+                "translated": translated,
+                "given_up": given_up,
+                "remaining": outcome["remaining"],
+            }
 
 
 def main(argv: list[str] = sys.argv) -> int:

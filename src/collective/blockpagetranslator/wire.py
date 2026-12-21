@@ -171,4 +171,6 @@ def compacting(translator: Translator) -> Translator:
 
     # A free translator (the stub) stays free: budget.is_free.
     translate.free = getattr(translator, "free", False)
+    # And says which languages it knows (page_translation), if it can.
+    translate.knows = getattr(translator, "knows", None)
     return translate
