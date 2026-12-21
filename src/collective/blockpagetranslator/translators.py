@@ -321,6 +321,140 @@ GOOGLE_LANGUAGES = frozenset({
 # body. Google bills the key's project whatever project the path names, but
 # the path must name one: "-" is refused (400 Invalid Value).
 GOOGLE_LLM_MODEL = "projects/any/locations/us-central1/models/general/translation-llm"
+# The languages the Translation LLM answers, as Google's table "Translation
+# LLM supported languages" names them (lowercased), those it calls
+# experimental included: https://cloud.google.com/translate/docs/languages,
+# 2026-12-18. Any other the LLM translator sends to the standard model, which
+# knows more languages (Samoan, for one).
+GOOGLE_LLM_LANGUAGES = frozenset({
+    "af",
+    "am",
+    "ar",
+    "ar-sa",
+    "az",
+    "be",
+    "bg",
+    "bn",
+    "bn-in",
+    "bs",
+    "bs-cyrl",
+    "ca",
+    "cs",
+    "cy",
+    "da",
+    "de",
+    "el",
+    "en",
+    "en-au",
+    "en-ca",
+    "en-gb",
+    "en-nz",
+    "en-ph",
+    "en-us",
+    "en-za",
+    "es",
+    "es-419",
+    "es-ar",
+    "es-cl",
+    "es-co",
+    "es-cr",
+    "es-ec",
+    "es-es",
+    "es-gt",
+    "es-hn",
+    "es-ht",
+    "es-mx",
+    "es-ni",
+    "es-pa",
+    "es-pe",
+    "es-pr",
+    "es-py",
+    "es-sv",
+    "es-us",
+    "es-uy",
+    "es-ve",
+    "et",
+    "eu",
+    "fa",
+    "fi",
+    "fil",
+    "fr",
+    "fr-ca",
+    "fr-ch",
+    "fy",
+    "ga",
+    "gd",
+    "gl",
+    "gn",
+    "gu",
+    "ha",
+    "he",
+    "hi",
+    "hr",
+    "hu",
+    "hy",
+    "id",
+    "ig",
+    "is",
+    "it",
+    "iw",
+    "ja",
+    "ka",
+    "km",
+    "kn",
+    "ko",
+    "ky",
+    "lb",
+    "ln",
+    "lo",
+    "lt",
+    "lv",
+    "mk",
+    "ml",
+    "mn",
+    "mr",
+    "ms",
+    "mt",
+    "my",
+    "nb",
+    "ne",
+    "nl",
+    "nl-be",
+    "no",
+    "or",
+    "pa",
+    "pa-pk",
+    "pl",
+    "pt",
+    "pt-br",
+    "pt-pt",
+    "ro",
+    "ru",
+    "sk",
+    "sl",
+    "so",
+    "sq",
+    "sr",
+    "sv",
+    "sw",
+    "ta",
+    "te",
+    "tg",
+    "th",
+    "tl",
+    "tr",
+    "uk",
+    "ur",
+    "uz",
+    "vi",
+    "zh",
+    "zh-cn",
+    "zh-hans",
+    "zh-hant",
+    "zh-hk",
+    "zh-tw",
+    "zu",
+})
 
 
 def wait(seconds: float) -> None:
@@ -558,7 +692,24 @@ google.knows = _google_knows
 
 def google_llm(htmls: list[str], source: str, target: str, *, key: str) -> list[str]:
     """Google's Translation LLM: billed for the characters sent and those
-    answered, about three times slower than the standard model."""
+    answered, about three times slower than the standard model. A language
+    it doesn't answer (GOOGLE_LLM_LANGUAGES) goes to the standard model, said
+    in the log: sent to the LLM, every call for it would fail."""
+    outside = [
+        language
+        for language in (source, target)
+        if GOOGLE_LANGUAGE_CODES.get(language, language).lower()
+        not in GOOGLE_LLM_LANGUAGES
+    ]
+    if outside:
+        logger.info(
+            "%s is not one of the Translation LLM's languages: "
+            "%s to %s goes to Google's standard model",
+            " and ".join(outside),
+            source,
+            target,
+        )
+        return google(htmls, source, target, key=key)
     return google(htmls, source, target, key=key, model=GOOGLE_LLM_MODEL)
 
 
